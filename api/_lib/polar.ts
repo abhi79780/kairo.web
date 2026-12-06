@@ -43,26 +43,50 @@ const LOCAL_STORE_PATH = path.join(process.cwd(), 'server', 'data', 'orders.json
 
 /**
  * Explicit environment selection so Sandbox and Production credentials
- * are strictly isolated and never mixed.
+ * are strictly isolated and never mixed or silently fallen back.
  */
 export function getPolarConfig() {
+  const explicitMode = (
+    process.env.POLAR_MODE ||
+    process.env.POLAR_SERVER ||
+    ''
+  )
+    .trim()
+    .toLowerCase();
+
+  const sandboxServerVal = (process.env.POLAR_SANDBOX_SERVER || '')
+    .trim()
+    .toLowerCase();
+
   const sandboxActive =
-    process.env.POLAR_SANDBOX_SERVER === 'sandbox' ||
-    process.env.POLAR_SERVER === 'sandbox';
+    explicitMode === 'sandbox' ||
+    sandboxServerVal === 'sandbox' ||
+    sandboxServerVal === 'true' ||
+    sandboxServerVal === '1' ||
+    sandboxServerVal.includes('sandbox-api.polar.sh');
 
   const server: 'sandbox' | 'production' = sandboxActive ? 'sandbox' : 'production';
 
-  const accessToken = sandboxActive
-    ? process.env.POLAR_SANDBOX_ACCESS_TOKEN || ''
-    : process.env.POLAR_ACCESS_TOKEN || '';
+  const accessTokenName = sandboxActive
+    ? 'POLAR_SANDBOX_ACCESS_TOKEN'
+    : 'POLAR_ACCESS_TOKEN';
+  const webhookSecretName = sandboxActive
+    ? 'POLAR_SANDBOX_WEBHOOK_SECRET'
+    : 'POLAR_WEBHOOK_SECRET';
+  const productIdName = sandboxActive
+    ? 'POLAR_SANDBOX_PRODUCT_ID'
+    : 'POLAR_PRODUCT_ID';
 
-  const webhookSecret = sandboxActive
-    ? process.env.POLAR_SANDBOX_WEBHOOK_SECRET || ''
-    : process.env.POLAR_WEBHOOK_SECRET || '';
+  const accessToken = (process.env[accessTokenName] || '').trim();
+  const webhookSecret = (process.env[webhookSecretName] || '').trim();
+  const productId = (process.env[productIdName] || '').trim();
 
-  const productId = sandboxActive
-    ? process.env.POLAR_SANDBOX_PRODUCT_ID || ''
-    : process.env.POLAR_PRODUCT_ID || '';
+  const missingCheckoutVars: string[] = [];
+  if (!accessToken) missingCheckoutVars.push(accessTokenName);
+  if (!productId) missingCheckoutVars.push(productIdName);
+
+  const missingWebhookVars: string[] = [];
+  if (!webhookSecret) missingWebhookVars.push(webhookSecretName);
 
   const successUrl = process.env.POLAR_SUCCESS_URL || '';
   const licenseBenefitId = process.env.POLAR_LICENSE_BENEFIT_ID || '';
@@ -80,6 +104,8 @@ export function getPolarConfig() {
     accessToken,
     webhookSecret,
     productId,
+    missingCheckoutVars,
+    missingWebhookVars,
     successUrl,
     licenseBenefitId,
     installerFilename,

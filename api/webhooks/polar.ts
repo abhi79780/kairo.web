@@ -27,9 +27,14 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   }
 
   const cfg = getPolarConfig();
-  if (!cfg.webhookSecret) {
-    console.error('[Polar Webhook] POLAR_WEBHOOK_SECRET is not configured.');
-    return sendJson(res, 500, { error: 'Webhook secret not configured.' });
+  if (cfg.missingWebhookVars.length > 0) {
+    console.error(
+      `[Polar Webhook] Missing required ${cfg.server} variable(s):`,
+      cfg.missingWebhookVars.join(', ')
+    );
+    return sendJson(res, 500, {
+      error: `Missing required Polar ${cfg.server} environment variable(s): ${cfg.missingWebhookVars.join(', ')}.`,
+    });
   }
 
   const rawBody = await readRawBody(req);

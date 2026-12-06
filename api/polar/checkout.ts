@@ -36,13 +36,49 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     environment: cfg.server,
     tokenConfigured: Boolean(cfg.accessToken),
     productIdConfigured: Boolean(cfg.productId),
+    missingVars: cfg.missingCheckoutVars,
   });
 
-  if (!polar || !cfg.productId) {
+  if (!polar || cfg.missingCheckoutVars.length > 0) {
     return sendJson(res, 500, {
-      error: `Polar ${cfg.server} checkout is not configured (tokenConfigured=${Boolean(
-        cfg.accessToken
-      )}, productIdConfigured=${Boolean(cfg.productId)}).`,
+      error: `Missing required Polar ${cfg.server} environment variable(s): ${cfg.missingCheckoutVars.join(', ')}.`,
+    });
+  }
+
+  // Verify the selected product ID belongs to the active Polar organization
+  try {
+    const product = (await polar.products.get(cfg.productId)) as unknown as {
+      id?: string;
+      name?: string;
+      organization_id?: string;
+      is_archived?: boolean;
+      is_recurring?: boolean;
+    };
+
+    if (product?.is_archived) {
+      return sendJson(res, 400, {
+        error: `Polar ${cfg.server} product (${cfg.productId}) is archived and cannot be purchased.`,
+      });
+    }
+
+    console.info('[Polar Checkout] Verified product:', {
+      environment: cfg.server,
+      productId: product?.id || cfg.productId,
+      organizationId: product?.organization_id || null,
+      isRecurring: Boolean(product?.is_recurring),
+    });
+  } catch (prodErr: unknown) {
+    const pErr = prodErr as { statusCode?: number; status?: number; message?: string };
+    const statusCode = pErr?.statusCode || pErr?.status || 502;
+    console.error('[Polar Checkout] Product verification failed:', {
+      environment: cfg.server,
+      statusCode,
+      productId: cfg.productId,
+    });
+    return sendJson(res, 502, {
+      error: `Polar ${cfg.server} product verification failed (HTTP ${statusCode}): confirm POLAR_${
+        cfg.server === 'sandbox' ? 'SANDBOX_' : ''
+      }PRODUCT_ID belongs to the ${cfg.server} organization for your access token.`,
     });
   }
 

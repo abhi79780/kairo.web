@@ -32,16 +32,24 @@ const DOWNLOAD_SECRET =
   crypto.createHash('sha256').update(`kairo-dev-download-${ROOT_DIR}`).digest('hex');
 
 // Explicit Polar Environment Selection (Sandbox and Production credentials never mix)
+const EXPLICIT_MODE = (process.env.POLAR_MODE || process.env.POLAR_SERVER || '')
+  .trim()
+  .toLowerCase();
+const SANDBOX_SERVER_VAL = (process.env.POLAR_SANDBOX_SERVER || '')
+  .trim()
+  .toLowerCase();
 const SANDBOX_ACTIVE =
-  process.env.POLAR_SANDBOX_SERVER === 'sandbox' ||
-  process.env.POLAR_SERVER === 'sandbox';
+  EXPLICIT_MODE === 'sandbox' ||
+  SANDBOX_SERVER_VAL === 'sandbox' ||
+  SANDBOX_SERVER_VAL === 'true' ||
+  SANDBOX_SERVER_VAL === '1' ||
+  SANDBOX_SERVER_VAL.includes('sandbox-api.polar.sh');
+
 const POLAR_SERVER = SANDBOX_ACTIVE ? 'sandbox' : 'production';
-const POLAR_ACCESS_TOKEN = SANDBOX_ACTIVE
-  ? process.env.POLAR_SANDBOX_ACCESS_TOKEN || ''
-  : process.env.POLAR_ACCESS_TOKEN || '';
-const POLAR_PRODUCT_ID = SANDBOX_ACTIVE
-  ? process.env.POLAR_SANDBOX_PRODUCT_ID || ''
-  : process.env.POLAR_PRODUCT_ID || '';
+const TOKEN_VAR_NAME = SANDBOX_ACTIVE ? 'POLAR_SANDBOX_ACCESS_TOKEN' : 'POLAR_ACCESS_TOKEN';
+const PRODUCT_VAR_NAME = SANDBOX_ACTIVE ? 'POLAR_SANDBOX_PRODUCT_ID' : 'POLAR_PRODUCT_ID';
+const POLAR_ACCESS_TOKEN = (process.env[TOKEN_VAR_NAME] || '').trim();
+const POLAR_PRODUCT_ID = (process.env[PRODUCT_VAR_NAME] || '').trim();
 const POLAR_SUCCESS_URL =
   process.env.POLAR_SUCCESS_URL || `${APP_URL}/purchase-success?checkout_id={CHECKOUT_ID}`;
 
@@ -50,7 +58,8 @@ const LOCAL_TEST_WEBHOOK_SECRET = `whsec_${Buffer.from('kairo-polar-local-test-w
 const POLAR_WEBHOOK_SECRET =
   (SANDBOX_ACTIVE
     ? process.env.POLAR_SANDBOX_WEBHOOK_SECRET
-    : process.env.POLAR_WEBHOOK_SECRET) || LOCAL_TEST_WEBHOOK_SECRET;
+    : process.env.POLAR_WEBHOOK_SECRET
+  )?.trim() || LOCAL_TEST_WEBHOOK_SECRET;
 const IS_LIVE_POLAR = Boolean(POLAR_ACCESS_TOKEN && POLAR_PRODUCT_ID);
 
 const polar = IS_LIVE_POLAR
@@ -467,7 +476,25 @@ async function handleCheckoutCreate(req, res) {
 
   const store = readJsonStore(ORDERS_FILE, { processedWebhookIds: [], orders: [] });
 
+  if (SANDBOX_ACTIVE && (!POLAR_ACCESS_TOKEN || !POLAR_PRODUCT_ID) && process.env.NODE_ENV === 'production') {
+    const missing = [];
+    if (!POLAR_ACCESS_TOKEN) missing.push(TOKEN_VAR_NAME);
+    if (!POLAR_PRODUCT_ID) missing.push(PRODUCT_VAR_NAME);
+    return res.status(500).json({
+      error: `Missing required Polar sandbox environment variable(s): ${missing.join(', ')}.`,
+    });
+  }
+
   if (IS_LIVE_POLAR && polar) {
+    try {
+      await polar.products.get(POLAR_PRODUCT_ID);
+    } catch (prodErr) {
+      const statusCode = prodErr?.statusCode || prodErr?.status || 502;
+      return res.status(502).json({
+        error: `Polar ${POLAR_SERVER} product verification failed (HTTP ${statusCode}): confirm ${PRODUCT_VAR_NAME} belongs to the ${POLAR_SERVER} organization for ${TOKEN_VAR_NAME}.`,
+      });
+    }
+
     try {
       const checkout = await polar.checkouts.create({
         products: [POLAR_PRODUCT_ID],
