@@ -23,10 +23,8 @@ dist-ssr
 *.sln
 *.sw?
 
-# Secrets & server runtime data / large installer binaries
+# Secrets & server runtime data
 .env
 .env.*
 !.env.example
-server/releases/*.exe
-server/releases/*.bin
 server/data/*.json

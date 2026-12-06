@@ -241,6 +241,68 @@ export function verifyDownloadToken(
   }
 }
 
+export interface ActivationTokenPayload {
+  kid: string;
+  aid: string;
+  did: string;
+  env: 'sandbox' | 'production';
+  iat: number;
+}
+
+export function createActivationToken(payload: ActivationTokenPayload): string {
+  const { downloadSecret } = getPolarConfig();
+  const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', downloadSecret)
+    .update(`act.${encoded}`)
+    .digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+export function verifyActivationToken(token: string): ActivationTokenPayload | null {
+  if (!token || !token.includes('.')) return null;
+  const [encoded, sig] = token.split('.');
+  if (!encoded || !sig) return null;
+
+  const { downloadSecret } = getPolarConfig();
+  const expectedSig = crypto
+    .createHmac('sha256', downloadSecret)
+    .update(`act.${encoded}`)
+    .digest('base64url');
+
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+
+  try {
+    return JSON.parse(
+      Buffer.from(encoded, 'base64url').toString('utf8')
+    ) as ActivationTokenPayload;
+  } catch {
+    return null;
+  }
+}
+
+export async function resolvePolarOrganizationId(): Promise<string | null> {
+  if (process.env.POLAR_ORGANIZATION_ID) {
+    return process.env.POLAR_ORGANIZATION_ID.trim();
+  }
+  const polar = getPolarClient();
+  const cfg = getPolarConfig();
+  if (!polar || !cfg.productId) return null;
+
+  try {
+    const product = (await polar.products.get(cfg.productId)) as unknown as {
+      organization_id?: string;
+    };
+    return product?.organization_id || null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Retrieve the Polar-generated license key from benefit grant properties
  * or Polar's License Keys API. Never fabricates fake license keys.

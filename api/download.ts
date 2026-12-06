@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   getPolarConfig,
@@ -20,21 +21,12 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
   if (!payload) {
     return sendJson(res, 403, {
-      error: 'Unauthorized: A verified Kairo purchase is required to download the Windows installer.',
+      error:
+        'Unauthorized: A verified Kairo purchase is required to download the Windows installer.',
     });
   }
 
   const store = await readStore();
-  const order = store.orders.find(
-    (o) =>
-      o.orderId === payload.oid &&
-      o.email === payload.email &&
-      o.status === 'paid' &&
-      o.licenseStatus === 'active'
-  );
-
-  // If store is empty (e.g. cold serverless instance without KV), still enforce
-  // valid HMAC signature on payload, while blocking any known refunded/revoked order.
   const revokedMatch = store.orders.find(
     (o) =>
       o.orderId === payload.oid &&
@@ -46,30 +38,67 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     });
   }
 
-  if (store.orders.length > 0 && !order) {
-    return sendJson(res, 403, {
-      error: 'Unauthorized: Active verified order not found.',
-    });
+  const hasSharedKv = Boolean(
+    (process.env.KV_REST_API_URL && process.env.KV_REST_API_TOKEN) ||
+      (process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN)
+  );
+  if (hasSharedKv) {
+    const activeOrder = store.orders.find(
+      (o) =>
+        o.orderId === payload.oid &&
+        o.email === payload.email &&
+        o.status === 'paid' &&
+        o.licenseStatus === 'active'
+    );
+    if (!activeOrder) {
+      return sendJson(res, 403, {
+        error: 'Unauthorized: Active verified order not found.',
+      });
+    }
   }
 
   const cfg = getPolarConfig();
+  const filename = cfg.installerFilename || 'KairoSetup-1.00.exe';
+
+  // Option A: Stream from external persistent object storage URL (if configured)
   if (cfg.installerStorageUrl) {
-    res.statusCode = 302;
-    res.setHeader('Location', cfg.installerStorageUrl);
-    res.end();
-    return;
+    try {
+      const upstream = await fetch(cfg.installerStorageUrl);
+      if (!upstream.ok || !upstream.body) {
+        return sendJson(res, 502, {
+          error: `Installer storage returned HTTP ${upstream.status}.`,
+        });
+      }
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('Cache-Control', 'no-store');
+      const len = upstream.headers.get('content-length');
+      if (len) res.setHeader('Content-Length', len);
+      Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]).pipe(res);
+      return;
+    } catch (err) {
+      console.error('[Download] Upstream storage fetch failed:', err);
+      return sendJson(res, 502, {
+        error: 'Failed to retrieve installer from configured storage.',
+      });
+    }
   }
 
-  const localInstaller = path.join(process.cwd(), 'server', 'releases', cfg.installerFilename);
-  if (!fs.existsSync(localInstaller)) {
+  // Option B: Stream from privately bundled deployment asset (server/releases/KairoSetup-1.00.exe)
+  const bundledInstaller = path.join(process.cwd(), 'server', 'releases', filename);
+  if (!fs.existsSync(bundledInstaller)) {
     return sendJson(res, 404, {
-      error: 'Windows installer storage URL is not configured on the server.',
+      error:
+        'Windows installer package not found. Configure INSTALLER_STORAGE_URL or bundle server/releases/KairoSetup-1.00.exe.',
     });
   }
 
+  const stat = fs.statSync(bundledInstaller);
   res.statusCode = 200;
   res.setHeader('Content-Type', 'application/octet-stream');
-  res.setHeader('Content-Disposition', `attachment; filename="${cfg.installerFilename}"`);
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.setHeader('Content-Length', String(stat.size));
   res.setHeader('Cache-Control', 'no-store');
-  fs.createReadStream(localInstaller).pipe(res);
+  fs.createReadStream(bundledInstaller).pipe(res);
 }
