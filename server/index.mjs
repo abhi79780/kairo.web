@@ -5,8 +5,7 @@ import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import express from 'express';
 import cors from 'cors';
-import DodoPayments from 'dodopayments';
-import { Webhook } from 'standardwebhooks';
+import { createPolar, webhooks } from '@polar-sh/sdk/2026-10';
 import nodemailer from 'nodemailer';
 
 dotenv.config();
@@ -16,7 +15,7 @@ const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const DATA_DIR = path.join(__dirname, 'data');
 const RELEASES_DIR = path.join(__dirname, 'releases');
-const PURCHASES_FILE = path.join(DATA_DIR, 'purchases.json');
+const ORDERS_FILE = path.join(DATA_DIR, 'orders.json');
 const EMAILS_FILE = path.join(DATA_DIR, 'emails.json');
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -28,20 +27,26 @@ const INSTALLER_FILENAME = process.env.INSTALLER_FILENAME || 'KairoSetup-1.00.ex
 const INSTALLER_PATH = path.join(RELEASES_DIR, INSTALLER_FILENAME);
 const INSTALLER_STORAGE_URL = process.env.INSTALLER_STORAGE_URL || '';
 
-// Use configured secrets or ephemeral/dev secrets for local test verification
 const DOWNLOAD_SECRET =
   process.env.DOWNLOAD_SECRET ||
   crypto.createHash('sha256').update(`kairo-dev-download-${ROOT_DIR}`).digest('hex');
 
-// Standard Webhooks requires a base64-encoded secret prefixed with whsec_
-const LOCAL_TEST_WEBHOOK_KEY = `whsec_${Buffer.from('kairo-local-dodo-webhook-test-secret').toString('base64')}`;
-const DODO_WEBHOOK_KEY = process.env.DODO_WEBHOOK_KEY || LOCAL_TEST_WEBHOOK_KEY;
-const IS_LIVE_DODO = Boolean(process.env.DODO_PAYMENTS_API_KEY && process.env.DODO_PRODUCT_ID);
+// Polar.sh configuration (backend-only)
+const POLAR_ACCESS_TOKEN = process.env.POLAR_ACCESS_TOKEN || '';
+const POLAR_PRODUCT_ID = process.env.POLAR_PRODUCT_ID || '';
+const POLAR_SERVER = process.env.POLAR_SERVER === 'production' ? 'production' : 'sandbox';
+const POLAR_SUCCESS_URL =
+  process.env.POLAR_SUCCESS_URL || `${APP_URL}/purchase-success?checkout_id={CHECKOUT_ID}`;
 
-const dodoClient = IS_LIVE_DODO
-  ? new DodoPayments({
-      bearerToken: process.env.DODO_PAYMENTS_API_KEY,
-      environment: process.env.DODO_ENVIRONMENT === 'live_mode' ? 'live_mode' : 'test_mode',
+// Standard Webhooks base64 secret for local test verification when POLAR_WEBHOOK_SECRET is unset
+const LOCAL_TEST_WEBHOOK_SECRET = `whsec_${Buffer.from('kairo-polar-local-test-webhook-secret').toString('base64')}`;
+const POLAR_WEBHOOK_SECRET = process.env.POLAR_WEBHOOK_SECRET || LOCAL_TEST_WEBHOOK_SECRET;
+const IS_LIVE_POLAR = Boolean(POLAR_ACCESS_TOKEN && POLAR_PRODUCT_ID);
+
+const polar = IS_LIVE_POLAR
+  ? createPolar({
+      accessToken: POLAR_ACCESS_TOKEN,
+      server: POLAR_SERVER,
     })
   : null;
 
@@ -63,9 +68,9 @@ function generateLicenseKey() {
   return `KAIRO-${bytes.slice(0, 4)}-${bytes.slice(4, 8)}-${bytes.slice(8, 12)}-${bytes.slice(12, 16)}`;
 }
 
-function createDownloadToken(purchaseId, email) {
+function createDownloadToken(orderId, email) {
   const payload = {
-    pid: purchaseId,
+    oid: orderId,
     email,
     exp: Date.now() + 1000 * 60 * 60 * 24 * 7, // 7 days
   };
@@ -102,6 +107,14 @@ function verifyDownloadToken(token) {
   }
 }
 
+function signStandardWebhook(secret, msgId, timestampSec, payloadStr) {
+  const rawSecret = secret.startsWith('whsec_') ? secret.slice(6) : secret;
+  const keyBytes = Buffer.from(rawSecret, 'base64');
+  const toSign = `${msgId}.${timestampSec}.${payloadStr}`;
+  const sig = crypto.createHmac('sha256', keyBytes).update(toSign).digest('base64');
+  return `v1,${sig}`;
+}
+
 function createMailTransport() {
   if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
     return nodemailer.createTransport({
@@ -114,21 +127,20 @@ function createMailTransport() {
       },
     });
   }
-  // Local test transport that builds the complete RFC822 message without external SMTP
   return nodemailer.createTransport({ jsonTransport: true });
 }
 
-async function sendConfirmationEmail({ email, licenseKey, downloadUrl, paymentId }) {
+async function sendLicenseEmail({ email, licenseKey, downloadUrl, orderId }) {
   const transporter = createMailTransport();
-  const from = process.env.EMAIL_FROM || 'Kairo <no-reply@kairo.app>';
-  const subject = 'Your Kairo for Windows Purchase & License Key';
+  const from = process.env.EMAIL_FROM || 'Kairo AI <team.kairo.app@gmail.com>';
+  const subject = 'Your Kairo Lifetime License & Windows Download';
 
   const text = [
-    'Your Kairo purchase was successful!',
+    'Thank you for purchasing Kairo for Windows!',
     '',
+    `Order ID: ${orderId}`,
     `Customer Email: ${email}`,
-    'Plan: Kairo for Windows — Lifetime Access ($9.99 one-time)',
-    `Payment ID: ${paymentId}`,
+    'Product: Kairo Lifetime License ($9.99 USD one-time)',
     '',
     `License Key: ${licenseKey}`,
     '',
@@ -137,14 +149,14 @@ async function sendConfirmationEmail({ email, licenseKey, downloadUrl, paymentId
     '',
     'Activation Instructions:',
     `1. Run ${INSTALLER_FILENAME} on Windows 10 or Windows 11 (64-bit).`,
-    '2. Launch Kairo from your Desktop or Start Menu.',
+    '2. Open Kairo from your Desktop or Start Menu.',
     '3. Enter your License Key when prompted to activate Lifetime Access.',
   ].join('\n');
 
   const html = `
     <div style="font-family:Inter,Segoe UI,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#0B1221;">
-      <h2 style="margin:0 0 8px;color:#0B1221;">Your Kairo purchase was successful!</h2>
-      <p style="margin:0 0 16px;color:#475569;">Thank you for purchasing <strong>Kairo for Windows (Lifetime Access — $9.99)</strong>.</p>
+      <h2 style="margin:0 0 8px;color:#0B1221;">Thank you for purchasing Kairo!</h2>
+      <p style="margin:0 0 16px;color:#475569;">Your <strong>Kairo Lifetime License ($9.99 USD)</strong> is ready.</p>
       <div style="background:#F8FAFF;border:1px solid #CBD5E1;border-radius:12px;padding:16px;margin-bottom:16px;">
         <div style="font-size:12px;color:#64748B;text-transform:uppercase;font-weight:700;">Your License Key</div>
         <div style="font-family:monospace;font-size:18px;font-weight:700;color:#1E6BFF;margin-top:4px;">${licenseKey}</div>
@@ -157,23 +169,22 @@ async function sendConfirmationEmail({ email, licenseKey, downloadUrl, paymentId
       <h3 style="font-size:14px;margin:16px 0 6px;">Activation Instructions</h3>
       <ol style="margin:0;padding-left:18px;color:#475569;font-size:13px;line-height:1.6;">
         <li>Run <strong>${INSTALLER_FILENAME}</strong> on Windows 10 or Windows 11 (64-bit).</li>
-        <li>Open Kairo from your Desktop or Start Menu.</li>
-        <li>Paste your License Key above to activate Lifetime Access.</li>
+        <li>Launch Kairo from your Desktop or Start Menu.</li>
+        <li>Enter your License Key above to activate Lifetime Access.</li>
       </ol>
     </div>
   `;
 
   const info = await transporter.sendMail({ from, to: email, subject, text, html });
 
-  // Persist email log for verification
   const emails = readJsonStore(EMAILS_FILE, []);
   emails.push({
     id: crypto.randomUUID(),
     to: email,
     subject,
+    orderId,
     licenseKey,
     downloadUrl,
-    paymentId,
     sentAt: new Date().toISOString(),
     transport: process.env.SMTP_HOST ? 'smtp' : 'local_json_spool',
     messageId: info.messageId,
@@ -183,292 +194,423 @@ async function sendConfirmationEmail({ email, licenseKey, downloadUrl, paymentId
   return info;
 }
 
+/**
+ * Retrieve Polar License Key if Polar's License Key benefit is configured,
+ * otherwise issue a Kairo entitlement key.
+ */
+async function resolveLicenseEntitlement(orderData) {
+  if (polar && process.env.POLAR_LICENSE_BENEFIT_ID && orderData?.customer_id) {
+    try {
+      const grants = await polar.licenseKeys.list({
+        benefit_id: process.env.POLAR_LICENSE_BENEFIT_ID,
+      });
+      const items = grants?.result?.items || grants?.items || [];
+      const match = items.find(
+        (item) =>
+          item.customer_id === orderData.customer_id &&
+          item.status === 'granted'
+      );
+      if (match?.key) {
+        return { licenseKey: match.key, licenseSource: 'polar_benefit' };
+      }
+    } catch (err) {
+      console.warn('[Polar] Could not fetch Polar license key benefit, issuing local entitlement:', err?.message || err);
+    }
+  }
+  return { licenseKey: generateLicenseKey(), licenseSource: 'kairo_entitlement' };
+}
+
 const app = express();
 app.use(cors({ origin: true, credentials: true }));
 
 /**
- * 1. Dodo Payments Webhook (MUST use raw body BEFORE express.json)
+ * 1. Polar.sh Webhook Endpoint (MUST use raw body BEFORE express.json)
+ *    Handles: order.paid, order.refunded, refund.created
  */
 app.post(
-  '/api/webhooks/dodo',
+  '/api/webhooks/polar',
   express.raw({ type: 'application/json' }),
   async (req, res) => {
-    const rawBody = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : String(req.body || '');
     const headers = {
       'webhook-id': String(req.headers['webhook-id'] || ''),
-      'webhook-signature': String(req.headers['webhook-signature'] || ''),
       'webhook-timestamp': String(req.headers['webhook-timestamp'] || ''),
+      'webhook-signature': String(req.headers['webhook-signature'] || ''),
     };
 
     let event;
     try {
-      const wh = new Webhook(DODO_WEBHOOK_KEY);
-      event = wh.verify(rawBody, headers);
+      event = await webhooks.validateEvent(req.body, headers, POLAR_WEBHOOK_SECRET);
     } catch (err) {
-      console.error('[Webhook] Signature verification failed:', err.message);
-      return res.status(401).json({ error: 'Invalid webhook signature' });
+      if (err instanceof webhooks.PolarWebhookUnknownTypeError) {
+        return res.status(202).json({ received: true, ignored: 'unknown_event_type' });
+      }
+      console.error('[Polar Webhook] Signature verification failed:', err?.message || err);
+      return res.status(403).json({ error: 'Invalid webhook signature' });
     }
 
-    const eventType = event?.type;
-    if (eventType !== 'payment.succeeded') {
-      return res.status(200).json({ received: true, ignored: eventType });
-    }
+    const store = readJsonStore(ORDERS_FILE, { processedWebhookIds: [], orders: [] });
+    const webhookId = headers['webhook-id'];
 
-    const data = event.data || {};
-    const paymentId = data.payment_id || data.id || `pay_${crypto.randomUUID()}`;
-    const sessionId =
-      data.checkout_session_id || data.session_id || data.metadata?.session_id || null;
-    const customerEmail =
-      data.customer?.email || data.customer_email || data.metadata?.email || '';
-
-    if (!customerEmail) {
-      return res.status(400).json({ error: 'Missing customer email in webhook payload' });
-    }
-
-    const store = readJsonStore(PURCHASES_FILE, { processedWebhookIds: [], purchases: [] });
-
-    // Idempotency check by webhook-id or paymentId
-    if (
-      (headers['webhook-id'] && store.processedWebhookIds.includes(headers['webhook-id'])) ||
-      store.purchases.some((p) => p.paymentId === paymentId && p.status === 'paid')
-    ) {
+    if (webhookId && store.processedWebhookIds.includes(webhookId)) {
       return res.status(200).json({ received: true, duplicate: true });
     }
 
-    let purchase = store.purchases.find(
-      (p) => (sessionId && p.sessionId === sessionId) || p.paymentId === paymentId
-    );
+    const eventType = event.type;
+    const data = event.data || {};
 
-    const licenseKey = purchase?.licenseKey || generateLicenseKey();
-    const purchaseId = purchase?.id || `pur_${crypto.randomUUID()}`;
-    const downloadToken = createDownloadToken(purchaseId, customerEmail);
-    const downloadPath = `/api/download?token=${encodeURIComponent(downloadToken)}`;
-    const fullDownloadUrl = `${APP_URL}${downloadPath}`;
+    if (eventType === 'order.paid') {
+      const orderId = data.id || `ord_${crypto.randomUUID()}`;
+      const checkoutId = data.checkout_id || data.metadata?.checkout_id || null;
+      const productId = data.product_id || POLAR_PRODUCT_ID || 'kairo_lifetime_license';
+      const customerEmail =
+        data.customer?.email || data.customer_email || data.metadata?.email || '';
 
-    if (purchase) {
-      purchase.status = 'paid';
-      purchase.paymentId = paymentId;
-      purchase.email = customerEmail;
-      purchase.licenseKey = licenseKey;
-      purchase.downloadToken = downloadToken;
-      purchase.paidAt = new Date().toISOString();
-    } else {
-      purchase = {
-        id: purchaseId,
-        sessionId,
-        paymentId,
-        email: customerEmail,
-        status: 'paid',
-        amount: 999,
-        currency: 'USD',
-        licenseType: 'Lifetime access',
-        licenseKey,
-        downloadToken,
-        createdAt: new Date().toISOString(),
-        paidAt: new Date().toISOString(),
-      };
-      store.purchases.push(purchase);
+      if (!customerEmail) {
+        return res.status(400).json({ error: 'Missing customer email on paid order.' });
+      }
+
+      // Idempotency: prevent duplicate license delivery for an already-paid order
+      const existingPaid = store.orders.find(
+        (o) => o.orderId === orderId && o.status === 'paid'
+      );
+      if (existingPaid) {
+        if (webhookId) store.processedWebhookIds.push(webhookId);
+        writeJsonStore(ORDERS_FILE, store);
+        return res.status(200).json({ received: true, duplicate: true, orderId });
+      }
+
+      let order = store.orders.find(
+        (o) => (checkoutId && o.checkoutId === checkoutId) || o.orderId === orderId
+      );
+
+      const { licenseKey, licenseSource } = order?.licenseKey
+        ? { licenseKey: order.licenseKey, licenseSource: order.licenseSource || 'kairo_entitlement' }
+        : await resolveLicenseEntitlement(data);
+
+      const downloadToken = createDownloadToken(orderId, customerEmail);
+      const downloadUrl = `${APP_URL}/api/download?token=${encodeURIComponent(downloadToken)}`;
+      const now = new Date().toISOString();
+
+      if (order) {
+        order.orderId = orderId;
+        order.productId = productId;
+        order.email = customerEmail;
+        order.status = 'paid';
+        order.licenseKey = licenseKey;
+        order.licenseSource = licenseSource;
+        order.licenseStatus = 'active';
+        order.downloadToken = downloadToken;
+        order.paidAt = now;
+        order.auditLog = order.auditLog || [];
+        order.auditLog.push({ event: 'order.paid', webhookId, at: now });
+      } else {
+        order = {
+          orderId,
+          checkoutId,
+          productId,
+          email: customerEmail,
+          status: 'paid',
+          amount: data.amount ?? 999,
+          currency: (data.currency || 'USD').toUpperCase(),
+          licenseKey,
+          licenseSource,
+          licenseStatus: 'active',
+          downloadToken,
+          createdAt: now,
+          paidAt: now,
+          auditLog: [{ event: 'order.paid', webhookId, at: now }],
+        };
+        store.orders.push(order);
+      }
+
+      if (webhookId) store.processedWebhookIds.push(webhookId);
+      writeJsonStore(ORDERS_FILE, store);
+
+      if (!order.emailSentAt) {
+        try {
+          await sendLicenseEmail({
+            email: customerEmail,
+            licenseKey,
+            downloadUrl,
+            orderId,
+          });
+          order.emailSentAt = new Date().toISOString();
+          writeJsonStore(ORDERS_FILE, store);
+        } catch (emailErr) {
+          console.error('[Email] Failed to send license email:', emailErr);
+        }
+      }
+
+      return res.status(200).json({ received: true, orderId });
     }
 
-    if (headers['webhook-id']) {
-      store.processedWebhookIds.push(headers['webhook-id']);
-    }
-    writeJsonStore(PURCHASES_FILE, store);
+    if (eventType === 'order.refunded' || eventType === 'refund.created') {
+      const targetOrderId =
+        eventType === 'order.refunded' ? data.id : data.order_id;
+      const refundId = eventType === 'refund.created' ? data.id : null;
+      const now = new Date().toISOString();
 
-    try {
-      await sendConfirmationEmail({
-        email: customerEmail,
-        licenseKey,
-        downloadUrl: fullDownloadUrl,
-        paymentId,
-      });
-    } catch (emailErr) {
-      console.error('[Email] Failed to send confirmation email:', emailErr);
+      const order = store.orders.find((o) => o.orderId === targetOrderId);
+      if (order) {
+        order.status = 'refunded';
+        order.licenseStatus = 'revoked';
+        order.downloadToken = null; // Invalidate protected download access
+        order.refundedAt = now;
+        order.auditLog = order.auditLog || [];
+        order.auditLog.push({
+          event: eventType,
+          refundId,
+          webhookId,
+          reason: data.reason || 'polar_refund_webhook',
+          at: now,
+        });
+      }
+
+      if (webhookId) store.processedWebhookIds.push(webhookId);
+      writeJsonStore(ORDERS_FILE, store);
+
+      return res.status(200).json({ received: true, refundedOrderId: targetOrderId });
     }
 
-    return res.status(200).json({ received: true, purchaseId, paymentId });
+    if (webhookId) {
+      store.processedWebhookIds.push(webhookId);
+      writeJsonStore(ORDERS_FILE, store);
+    }
+
+    return res.status(202).json({ received: true, ignored: eventType });
   }
 );
 
-// Parse JSON for all other routes
 app.use(express.json());
 
 /**
- * 2. Create Dodo Payments Checkout Session (Guest Checkout)
+ * 2. Create Polar.sh Checkout Session (Backend-Only)
  */
-app.post('/api/checkout', async (req, res) => {
+app.post('/api/polar/checkout', async (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   const name = String(req.body?.name || '').trim();
 
-  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return res.status(400).json({ error: 'Please enter a valid email address.' });
   }
 
-  const store = readJsonStore(PURCHASES_FILE, { processedWebhookIds: [], purchases: [] });
+  const store = readJsonStore(ORDERS_FILE, { processedWebhookIds: [], orders: [] });
 
-  if (IS_LIVE_DODO && dodoClient) {
+  if (IS_LIVE_POLAR && polar) {
     try {
-      const session = await dodoClient.checkoutSessions.create({
-        product_cart: [{ product_id: process.env.DODO_PRODUCT_ID, quantity: 1 }],
-        customer: { email, ...(name ? { name } : {}) },
-        return_url: `${APP_URL}/?checkout=return`,
-        metadata: { email, product: 'kairo_windows_lifetime' },
+      const checkout = await polar.checkouts.create({
+        products: [POLAR_PRODUCT_ID],
+        success_url: POLAR_SUCCESS_URL,
+        ...(email ? { customer_email: email } : {}),
+        ...(name ? { customer_name: name } : {}),
+        metadata: {
+          product: 'kairo_lifetime_license',
+        },
       });
 
-      store.purchases.push({
-        id: `pur_${crypto.randomUUID()}`,
-        sessionId: session.session_id,
-        paymentId: null,
-        email,
+      store.orders.push({
+        orderId: null,
+        checkoutId: checkout.id,
+        productId: POLAR_PRODUCT_ID,
+        email: email || null,
         status: 'pending',
         amount: 999,
         currency: 'USD',
-        licenseType: 'Lifetime access',
         licenseKey: null,
+        licenseStatus: 'pending',
         downloadToken: null,
         createdAt: new Date().toISOString(),
+        auditLog: [{ event: 'checkout.created', at: new Date().toISOString() }],
       });
-      writeJsonStore(PURCHASES_FILE, store);
+      writeJsonStore(ORDERS_FILE, store);
 
       return res.json({
-        mode: 'dodo',
-        sessionId: session.session_id,
-        checkoutUrl: session.checkout_url,
+        mode: 'polar',
+        checkoutId: checkout.id,
+        checkoutUrl: checkout.url,
       });
     } catch (err) {
-      console.error('[Dodo] Checkout creation failed:', err);
-      return res.status(502).json({ error: 'Unable to initialize Dodo Payments checkout.' });
+      console.error('[Polar] Checkout creation error:', err);
+      return res.status(502).json({
+        error: 'Unable to create Polar checkout session. Please verify your Polar configuration and try again.',
+      });
     }
   }
 
-  // Local test mode (still requires webhook verification before license/download)
-  const sessionId = `sess_test_${crypto.randomBytes(8).toString('hex')}`;
-  store.purchases.push({
-    id: `pur_${crypto.randomUUID()}`,
-    sessionId,
-    paymentId: null,
+  // Local test mode (still requires signed webhook verification before license/download)
+  if (!email) {
+    return res.status(400).json({ error: 'Email address is required for checkout.' });
+  }
+
+  const checkoutId = `chk_test_${crypto.randomBytes(8).toString('hex')}`;
+  store.orders.push({
+    orderId: null,
+    checkoutId,
+    productId: POLAR_PRODUCT_ID || 'pdt_kairo_lifetime_test',
     email,
     status: 'pending',
     amount: 999,
     currency: 'USD',
-    licenseType: 'Lifetime access',
     licenseKey: null,
+    licenseStatus: 'pending',
     downloadToken: null,
     createdAt: new Date().toISOString(),
+    auditLog: [{ event: 'checkout.created_local_test', at: new Date().toISOString() }],
   });
-  writeJsonStore(PURCHASES_FILE, store);
+  writeJsonStore(ORDERS_FILE, store);
 
   return res.json({
     mode: 'local_test',
-    sessionId,
+    checkoutId,
     checkoutUrl: null,
   });
 });
 
 /**
- * 3. Local Test Only: Sign & dispatch a real Standard Webhooks `payment.succeeded` event
- *    to `/api/webhooks/dodo` when live Dodo keys are not configured.
+ * 3. Local Test Only: Dispatch a signed Polar Standard Webhooks event (`order.paid` or `order.refunded`)
+ *    to `/api/webhooks/polar` when live Polar credentials are not configured.
  */
-app.post('/api/test/simulate-dodo-webhook', async (req, res) => {
-  if (IS_LIVE_DODO) {
-    return res.status(403).json({ error: 'Disabled when live Dodo Payments API key is set.' });
+app.post('/api/test/simulate-polar-webhook', async (req, res) => {
+  if (IS_LIVE_POLAR) {
+    return res.status(403).json({ error: 'Disabled when live Polar credentials are configured.' });
   }
 
-  const sessionId = String(req.body?.sessionId || '').trim();
-  const store = readJsonStore(PURCHASES_FILE, { processedWebhookIds: [], purchases: [] });
-  const pending = store.purchases.find((p) => p.sessionId === sessionId);
+  const checkoutId = String(req.body?.checkoutId || '').trim();
+  const eventType = req.body?.eventType === 'order.refunded' ? 'order.refunded' : 'order.paid';
 
-  if (!pending) {
+  const store = readJsonStore(ORDERS_FILE, { processedWebhookIds: [], orders: [] });
+  const order = store.orders.find((o) => o.checkoutId === checkoutId || o.orderId === checkoutId);
+
+  if (!order) {
     return res.status(404).json({ error: 'Checkout session not found.' });
   }
 
-  const paymentId = `pay_test_${crypto.randomBytes(6).toString('hex')}`;
-  const payload = JSON.stringify({
-    business_id: 'bus_kairo_test',
-    type: 'payment.succeeded',
-    timestamp: new Date().toISOString(),
-    data: {
-      payment_id: paymentId,
-      checkout_session_id: sessionId,
-      total_amount: 999,
-      currency: 'USD',
-      status: 'succeeded',
-      customer: {
-        email: pending.email,
-      },
-      metadata: {
-        session_id: sessionId,
-        email: pending.email,
-      },
-    },
-  });
+  const orderId = order.orderId || `ord_test_${crypto.randomBytes(6).toString('hex')}`;
+  const payloadObj =
+    eventType === 'order.paid'
+      ? {
+          type: 'order.paid',
+          timestamp: new Date().toISOString(),
+          data: {
+            id: orderId,
+            checkout_id: order.checkoutId,
+            product_id: order.productId,
+            amount: 999,
+            currency: 'USD',
+            customer: { email: order.email },
+            metadata: { checkout_id: order.checkoutId, email: order.email },
+          },
+        }
+      : {
+          type: 'order.refunded',
+          timestamp: new Date().toISOString(),
+          data: {
+            id: orderId,
+            reason: 'test_refund_simulation',
+          },
+        };
 
-  const wh = new Webhook(DODO_WEBHOOK_KEY);
+  const payload = JSON.stringify(payloadObj);
   const msgId = `msg_${crypto.randomUUID()}`;
-  const timestamp = new Date();
-  const signature = wh.sign(msgId, timestamp, payload);
+  const timestampSec = String(Math.floor(Date.now() / 1000));
+  const signature = signStandardWebhook(POLAR_WEBHOOK_SECRET, msgId, timestampSec, payload);
 
-  const webhookRes = await fetch(`http://127.0.0.1:${PORT}/api/webhooks/dodo`, {
+  const whRes = await fetch(`http://127.0.0.1:${PORT}/api/webhooks/polar`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       'webhook-id': msgId,
-      'webhook-timestamp': String(Math.floor(timestamp.getTime() / 1000)),
+      'webhook-timestamp': timestampSec,
       'webhook-signature': signature,
     },
     body: payload,
   });
 
-  if (!webhookRes.ok) {
-    const errText = await webhookRes.text();
+  if (!whRes.ok) {
+    const errText = await whRes.text();
     return res.status(500).json({ error: `Webhook dispatch failed: ${errText}` });
   }
 
-  return res.json({ ok: true, sessionId, paymentId });
+  return res.json({ ok: true, eventType, orderId, checkoutId: order.checkoutId });
 });
 
 /**
- * 4. Verify Purchase Status (Never generates a license on redirect; reads webhook-verified DB)
+ * 4. Secure Order Status Polling for /purchase-success
+ *    Never issues a license from URL parameters; reads only webhook-verified records.
  */
-app.get('/api/purchase', (req, res) => {
-  const sessionId = String(req.query.session_id || '').trim();
-  const paymentId = String(req.query.payment_id || '').trim();
-
-  if (!sessionId && !paymentId) {
-    return res.status(400).json({ error: 'session_id or payment_id is required.' });
+app.get('/api/polar/order-status', (req, res) => {
+  const checkoutId = String(req.query.checkout_id || '').trim();
+  if (!checkoutId) {
+    return res.status(400).json({ error: 'checkout_id is required.' });
   }
 
-  const store = readJsonStore(PURCHASES_FILE, { processedWebhookIds: [], purchases: [] });
-  const purchase = store.purchases.find(
-    (p) => (sessionId && p.sessionId === sessionId) || (paymentId && p.paymentId === paymentId)
-  );
+  const store = readJsonStore(ORDERS_FILE, { processedWebhookIds: [], orders: [] });
+  const order = store.orders.find((o) => o.checkoutId === checkoutId);
 
-  if (!purchase) {
-    return res.status(404).json({ error: 'Purchase record not found.' });
+  if (!order) {
+    return res.status(404).json({ error: 'Order session not found.' });
   }
 
-  if (purchase.status !== 'paid' || !purchase.licenseKey || !purchase.downloadToken) {
+  if (order.status === 'refunded' || order.licenseStatus === 'revoked') {
+    return res.json({
+      status: 'refunded',
+      licenseStatus: 'revoked',
+      email: order.email,
+      orderId: order.orderId,
+    });
+  }
+
+  if (order.status !== 'paid' || !order.downloadToken) {
     return res.json({
       status: 'pending',
-      email: purchase.email,
-      message: 'Waiting for server-side payment webhook confirmation...',
+      email: order.email,
+      message: 'Waiting for Polar.sh webhook confirmation...',
     });
   }
 
   return res.json({
     status: 'paid',
-    email: purchase.email,
-    paymentId: purchase.paymentId,
-    licenseKey: purchase.licenseKey,
-    licenseType: 'Lifetime access',
-    amountFormatted: '$9.99',
+    licenseStatus: order.licenseStatus,
+    email: order.email,
+    orderId: order.orderId,
     installerFilename: INSTALLER_FILENAME,
-    downloadUrl: `/api/download?token=${encodeURIComponent(purchase.downloadToken)}`,
+    downloadUrl: `/api/download?token=${encodeURIComponent(order.downloadToken)}`,
   });
 });
 
 /**
- * 5. Protected Windows Installer Download (Requires valid signed token from verified purchase)
+ * 5. License Activation Verification Endpoint (blocks refunded/revoked keys)
+ */
+app.post('/api/license/verify', (req, res) => {
+  const key = String(req.body?.licenseKey || '').trim().toUpperCase();
+  if (!key) {
+    return res.status(400).json({ valid: false, error: 'License key is required.' });
+  }
+
+  const store = readJsonStore(ORDERS_FILE, { processedWebhookIds: [], orders: [] });
+  const order = store.orders.find((o) => o.licenseKey === key);
+
+  if (!order) {
+    return res.status(404).json({ valid: false, error: 'License key not found.' });
+  }
+
+  if (order.status === 'refunded' || order.licenseStatus === 'revoked') {
+    return res.status(403).json({
+      valid: false,
+      status: 'revoked',
+      error: 'This license has been revoked due to a refund.',
+    });
+  }
+
+  return res.json({
+    valid: true,
+    status: 'active',
+    orderId: order.orderId,
+  });
+});
+
+/**
+ * 6. Protected Windows Installer Download
  */
 app.get('/api/download', (req, res) => {
   const token = String(req.query.token || '').trim();
@@ -480,14 +622,18 @@ app.get('/api/download', (req, res) => {
     });
   }
 
-  const store = readJsonStore(PURCHASES_FILE, { processedWebhookIds: [], purchases: [] });
-  const purchase = store.purchases.find(
-    (p) => p.id === payload.pid && p.email === payload.email && p.status === 'paid'
+  const store = readJsonStore(ORDERS_FILE, { processedWebhookIds: [], orders: [] });
+  const order = store.orders.find(
+    (o) =>
+      o.orderId === payload.oid &&
+      o.email === payload.email &&
+      o.status === 'paid' &&
+      o.licenseStatus === 'active'
   );
 
-  if (!purchase) {
+  if (!order) {
     return res.status(403).json({
-      error: 'Unauthorized: Verified paid purchase record not found.',
+      error: 'Unauthorized: Active verified order not found.',
     });
   }
 
@@ -508,17 +654,25 @@ app.get('/api/download', (req, res) => {
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
-    dodoMode: IS_LIVE_DODO ? 'dodo' : 'local_test',
+    provider: 'polar.sh',
+    polarMode: IS_LIVE_POLAR ? POLAR_SERVER : 'local_test',
     installerReady: Boolean(INSTALLER_STORAGE_URL) || fs.existsSync(INSTALLER_PATH),
   });
 });
 
-// Serve built frontend in production if dist/ exists
+// Serve built frontend in production & SPA fallback for legal/product routes
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
 if (fs.existsSync(DIST_DIR)) {
   app.use(express.static(DIST_DIR));
+  app.get('/{*splat}', (_req, res) => {
+    res.sendFile(path.join(DIST_DIR, 'index.html'));
+  });
 }
 
 app.listen(PORT, () => {
-  console.log(`[Kairo Server] Listening on http://localhost:${PORT} (mode: ${IS_LIVE_DODO ? 'dodo' : 'local_test'})`);
+  console.log(
+    `[Kairo Server] Listening on http://localhost:${PORT} (provider: polar.sh, mode: ${
+      IS_LIVE_POLAR ? POLAR_SERVER : 'local_test'
+    })`
+  );
 });

@@ -123,7 +123,7 @@ export const PricingAndFaqSection: React.FC<PricingAndFaqSectionProps> = ({
                 className="mt-7 w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#1E6BFF] hover:bg-[#1557D6] active:scale-[0.99] text-white font-semibold py-3.5 px-5 text-sm shadow-[0_10px_25px_rgba(30,107,255,0.28)] transition cursor-pointer"
               >
                 <WindowsLogo size={15} />
-                Get Kairo
+                Buy Kairo — $9.99
               </button>
             </div>
           </div>
