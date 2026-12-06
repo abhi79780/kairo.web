@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { Readable } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   getPolarConfig,
@@ -58,47 +57,33 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   }
 
   const cfg = getPolarConfig();
-  const filename = cfg.installerFilename || 'KairoSetup-1.00.exe';
+  const filename = cfg.installerFilename || 'Kairo-Windows-Installer.zip';
 
-  // Option A: Stream from external persistent object storage URL (if configured)
+  // Persistent external object storage / CDN (required on Vercel for ~3.5 GB ZIP)
   if (cfg.installerStorageUrl) {
-    try {
-      const upstream = await fetch(cfg.installerStorageUrl);
-      if (!upstream.ok || !upstream.body) {
-        return sendJson(res, 502, {
-          error: `Installer storage returned HTTP ${upstream.status}.`,
-        });
-      }
-      res.statusCode = 200;
-      res.setHeader('Content-Type', 'application/octet-stream');
-      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-      res.setHeader('Cache-Control', 'no-store');
-      const len = upstream.headers.get('content-length');
-      if (len) res.setHeader('Content-Length', len);
-      Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]).pipe(res);
-      return;
-    } catch (err) {
-      console.error('[Download] Upstream storage fetch failed:', err);
-      return sendJson(res, 502, {
-        error: 'Failed to retrieve installer from configured storage.',
-      });
-    }
+    res.statusCode = 302;
+    res.setHeader('Location', cfg.installerStorageUrl);
+    res.setHeader('Cache-Control', 'no-store');
+    res.end();
+    return;
   }
 
-  // Option B: Stream from privately bundled deployment asset (server/releases/KairoSetup-1.00.exe)
-  const bundledInstaller = path.join(process.cwd(), 'server', 'releases', filename);
-  if (!fs.existsSync(bundledInstaller)) {
-    return sendJson(res, 404, {
-      error:
-        'Windows installer package not found. Configure INSTALLER_STORAGE_URL or bundle server/releases/KairoSetup-1.00.exe.',
+  // Local server fallback when running Express / local Node server
+  const localInstaller = path.join(process.cwd(), 'server', 'releases', filename);
+  if (!fs.existsSync(localInstaller)) {
+    return sendJson(res, 503, {
+      error: `Installer storage URL (INSTALLER_STORAGE_URL) is not configured for ${filename}.`,
     });
   }
 
-  const stat = fs.statSync(bundledInstaller);
+  const stat = fs.statSync(localInstaller);
   res.statusCode = 200;
-  res.setHeader('Content-Type', 'application/octet-stream');
+  res.setHeader(
+    'Content-Type',
+    filename.endsWith('.zip') ? 'application/zip' : 'application/octet-stream'
+  );
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.setHeader('Content-Length', String(stat.size));
   res.setHeader('Cache-Control', 'no-store');
-  fs.createReadStream(bundledInstaller).pipe(res);
+  fs.createReadStream(localInstaller).pipe(res);
 }

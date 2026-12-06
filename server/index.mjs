@@ -23,7 +23,7 @@ fs.mkdirSync(RELEASES_DIR, { recursive: true });
 
 const PORT = Number(process.env.PORT || 4000);
 const APP_URL = process.env.APP_URL || 'http://localhost:5173';
-const INSTALLER_FILENAME = process.env.INSTALLER_FILENAME || 'KairoSetup-1.00.exe';
+const INSTALLER_FILENAME = process.env.INSTALLER_FILENAME || 'Kairo-Windows-Installer.zip';
 const INSTALLER_PATH = path.join(RELEASES_DIR, INSTALLER_FILENAME);
 const INSTALLER_STORAGE_URL = process.env.INSTALLER_STORAGE_URL || '';
 
@@ -762,7 +762,10 @@ app.get('/api/download', (req, res) => {
     return res.status(404).json({ error: 'Windows installer package not found on server.' });
   }
 
-  res.setHeader('Content-Type', 'application/octet-stream');
+  res.setHeader(
+    'Content-Type',
+    INSTALLER_FILENAME.endsWith('.zip') ? 'application/zip' : 'application/octet-stream'
+  );
   res.setHeader('Content-Disposition', `attachment; filename="${INSTALLER_FILENAME}"`);
   res.setHeader('Cache-Control', 'no-store');
   return res.sendFile(INSTALLER_PATH);

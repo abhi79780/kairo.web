@@ -1,10 +1,5 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "functions": {
-    "api/download.ts": {
-      "includeFiles": "server/releases/KairoSetup-1.00.exe"
-    }
-  },
   "rewrites": [
     {
       "source": "/((?!api/).*)",

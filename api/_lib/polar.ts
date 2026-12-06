@@ -90,7 +90,7 @@ export function getPolarConfig() {
 
   const successUrl = process.env.POLAR_SUCCESS_URL || '';
   const licenseBenefitId = process.env.POLAR_LICENSE_BENEFIT_ID || '';
-  const installerFilename = process.env.INSTALLER_FILENAME || 'KairoSetup-1.00.exe';
+  const installerFilename = process.env.INSTALLER_FILENAME || 'Kairo-Windows-Installer.zip';
   const installerStorageUrl = process.env.INSTALLER_STORAGE_URL || '';
   const downloadSecret =
     process.env.DOWNLOAD_SECRET ||
