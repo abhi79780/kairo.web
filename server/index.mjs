@@ -46,7 +46,7 @@ const IS_LIVE_POLAR = Boolean(POLAR_ACCESS_TOKEN && POLAR_PRODUCT_ID);
 const polar = IS_LIVE_POLAR
   ? createPolar({
       accessToken: POLAR_ACCESS_TOKEN,
-      server: POLAR_SERVER,
+      environment: POLAR_SERVER,
     })
   : null;
 
@@ -262,8 +262,15 @@ app.post(
       const orderId = data.id || `ord_${crypto.randomUUID()}`;
       const checkoutId = data.checkout_id || data.metadata?.checkout_id || null;
       const productId = data.product_id || POLAR_PRODUCT_ID || 'kairo_lifetime_license';
+      const customerId = data.customer_id || null;
       const customerEmail =
         data.customer?.email || data.customer_email || data.metadata?.email || '';
+
+      if (POLAR_PRODUCT_ID && data.product_id && data.product_id !== POLAR_PRODUCT_ID) {
+        if (webhookId) store.processedWebhookIds.push(webhookId);
+        writeJsonStore(ORDERS_FILE, store);
+        return res.status(200).json({ received: true, ignored: 'product_mismatch' });
+      }
 
       if (!customerEmail) {
         return res.status(400).json({ error: 'Missing customer email on paid order.' });
@@ -294,6 +301,7 @@ app.post(
       if (order) {
         order.orderId = orderId;
         order.productId = productId;
+        order.customerId = customerId;
         order.email = customerEmail;
         order.status = 'paid';
         order.licenseKey = licenseKey;
@@ -308,6 +316,7 @@ app.post(
           orderId,
           checkoutId,
           productId,
+          customerId,
           email: customerEmail,
           status: 'paid',
           amount: data.amount ?? 999,
@@ -370,6 +379,52 @@ app.post(
       writeJsonStore(ORDERS_FILE, store);
 
       return res.status(200).json({ received: true, refundedOrderId: targetOrderId });
+    }
+
+    if (eventType === 'benefit_grant.created' || eventType === 'benefit_grant.updated') {
+      const orderId = data.order_id || null;
+      const customerId = data.customer_id || null;
+      const now = new Date().toISOString();
+      const order = store.orders.find(
+        (o) =>
+          (orderId && o.orderId === orderId) ||
+          (customerId && o.customerId === customerId && o.status === 'paid')
+      );
+
+      if (order && order.status === 'paid') {
+        if (data.properties?.display_key) {
+          order.licenseKey = data.properties.display_key;
+          order.licenseSource = 'polar_benefit';
+        }
+        order.auditLog = order.auditLog || [];
+        order.auditLog.push({ event: eventType, webhookId, at: now });
+      }
+
+      if (webhookId) store.processedWebhookIds.push(webhookId);
+      writeJsonStore(ORDERS_FILE, store);
+      return res.status(200).json({ received: true, eventType });
+    }
+
+    if (eventType === 'benefit_grant.revoked') {
+      const orderId = data.order_id || null;
+      const customerId = data.customer_id || null;
+      const now = new Date().toISOString();
+      const order = store.orders.find(
+        (o) =>
+          (orderId && o.orderId === orderId) ||
+          (customerId && o.customerId === customerId)
+      );
+
+      if (order) {
+        order.licenseStatus = 'revoked';
+        order.downloadToken = null;
+        order.auditLog = order.auditLog || [];
+        order.auditLog.push({ event: 'benefit_grant.revoked', webhookId, at: now });
+      }
+
+      if (webhookId) store.processedWebhookIds.push(webhookId);
+      writeJsonStore(ORDERS_FILE, store);
+      return res.status(200).json({ received: true, revokedOrderId: order?.orderId || null });
     }
 
     if (webhookId) {
