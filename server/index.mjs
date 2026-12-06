@@ -31,16 +31,26 @@ const DOWNLOAD_SECRET =
   process.env.DOWNLOAD_SECRET ||
   crypto.createHash('sha256').update(`kairo-dev-download-${ROOT_DIR}`).digest('hex');
 
-// Polar.sh configuration (backend-only)
-const POLAR_ACCESS_TOKEN = process.env.POLAR_ACCESS_TOKEN || '';
-const POLAR_PRODUCT_ID = process.env.POLAR_PRODUCT_ID || '';
-const POLAR_SERVER = process.env.POLAR_SERVER === 'production' ? 'production' : 'sandbox';
+// Explicit Polar Environment Selection (Sandbox and Production credentials never mix)
+const SANDBOX_ACTIVE =
+  process.env.POLAR_SANDBOX_SERVER === 'sandbox' ||
+  process.env.POLAR_SERVER === 'sandbox';
+const POLAR_SERVER = SANDBOX_ACTIVE ? 'sandbox' : 'production';
+const POLAR_ACCESS_TOKEN = SANDBOX_ACTIVE
+  ? process.env.POLAR_SANDBOX_ACCESS_TOKEN || ''
+  : process.env.POLAR_ACCESS_TOKEN || '';
+const POLAR_PRODUCT_ID = SANDBOX_ACTIVE
+  ? process.env.POLAR_SANDBOX_PRODUCT_ID || ''
+  : process.env.POLAR_PRODUCT_ID || '';
 const POLAR_SUCCESS_URL =
   process.env.POLAR_SUCCESS_URL || `${APP_URL}/purchase-success?checkout_id={CHECKOUT_ID}`;
 
-// Standard Webhooks base64 secret for local test verification when POLAR_WEBHOOK_SECRET is unset
+// Standard Webhooks base64 secret for local test verification when webhook secret is unset
 const LOCAL_TEST_WEBHOOK_SECRET = `whsec_${Buffer.from('kairo-polar-local-test-webhook-secret').toString('base64')}`;
-const POLAR_WEBHOOK_SECRET = process.env.POLAR_WEBHOOK_SECRET || LOCAL_TEST_WEBHOOK_SECRET;
+const POLAR_WEBHOOK_SECRET =
+  (SANDBOX_ACTIVE
+    ? process.env.POLAR_SANDBOX_WEBHOOK_SECRET
+    : process.env.POLAR_WEBHOOK_SECRET) || LOCAL_TEST_WEBHOOK_SECRET;
 const IS_LIVE_POLAR = Boolean(POLAR_ACCESS_TOKEN && POLAR_PRODUCT_ID);
 
 const polar = IS_LIVE_POLAR
@@ -439,15 +449,21 @@ app.post(
 app.use(express.json());
 
 /**
- * 2. Create Polar.sh Checkout Session (Backend-Only)
+ * 2. Create Polar.sh Checkout Session (Backend-Only) — supports both /api/checkout and /api/polar/checkout
  */
-app.post('/api/polar/checkout', async (req, res) => {
+async function handleCheckoutCreate(req, res) {
   const email = String(req.body?.email || '').trim().toLowerCase();
   const name = String(req.body?.name || '').trim();
 
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return res.status(400).json({ error: 'Please enter a valid email address.' });
   }
+
+  console.info('[Polar Checkout] Config diagnostics:', {
+    environment: POLAR_SERVER,
+    tokenConfigured: Boolean(POLAR_ACCESS_TOKEN),
+    productIdConfigured: Boolean(POLAR_PRODUCT_ID),
+  });
 
   const store = readJsonStore(ORDERS_FILE, { processedWebhookIds: [], orders: [] });
 
@@ -456,11 +472,19 @@ app.post('/api/polar/checkout', async (req, res) => {
       const checkout = await polar.checkouts.create({
         products: [POLAR_PRODUCT_ID],
         success_url: POLAR_SUCCESS_URL,
+        return_url: APP_URL,
         ...(email ? { customer_email: email } : {}),
         ...(name ? { customer_name: name } : {}),
         metadata: {
           product: 'kairo_lifetime_license',
+          environment: POLAR_SERVER,
         },
+      });
+
+      console.info('[Polar Checkout] Session created:', {
+        environment: POLAR_SERVER,
+        checkoutId: checkout.id,
+        status: checkout.status,
       });
 
       store.orders.push({
@@ -475,19 +499,27 @@ app.post('/api/polar/checkout', async (req, res) => {
         licenseStatus: 'pending',
         downloadToken: null,
         createdAt: new Date().toISOString(),
-        auditLog: [{ event: 'checkout.created', at: new Date().toISOString() }],
+        auditLog: [{ event: `checkout.created.${POLAR_SERVER}`, at: new Date().toISOString() }],
       });
       writeJsonStore(ORDERS_FILE, store);
 
       return res.json({
         mode: 'polar',
+        environment: POLAR_SERVER,
         checkoutId: checkout.id,
         checkoutUrl: checkout.url,
       });
     } catch (err) {
-      console.error('[Polar] Checkout creation error:', err);
+      const statusCode = err?.statusCode || err?.status || 502;
+      const rawDetail = err?.body || err?.message || 'Unknown Polar API error';
+      const safeDetail = typeof rawDetail === 'string' ? rawDetail.slice(0, 300) : JSON.stringify(rawDetail).slice(0, 300);
+      console.error('[Polar Checkout] API failure:', {
+        environment: POLAR_SERVER,
+        statusCode,
+        detail: safeDetail,
+      });
       return res.status(502).json({
-        error: 'Unable to create Polar checkout session. Please verify your Polar configuration and try again.',
+        error: `Polar ${POLAR_SERVER} checkout failed (HTTP ${statusCode}): ${safeDetail}`,
       });
     }
   }
@@ -519,7 +551,10 @@ app.post('/api/polar/checkout', async (req, res) => {
     checkoutId,
     checkoutUrl: null,
   });
-});
+}
+
+app.post('/api/checkout', handleCheckoutCreate);
+app.post('/api/polar/checkout', handleCheckoutCreate);
 
 /**
  * 3. Local Test Only: Dispatch a signed Polar Standard Webhooks event (`order.paid` or `order.refunded`)

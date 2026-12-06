@@ -23,7 +23,7 @@ export interface OrderRecord {
   amount: number;
   currency: string;
   licenseKey: string | null;
-  licenseSource?: 'polar_benefit' | 'kairo_entitlement';
+  licenseSource?: 'polar_benefit';
   licenseStatus: 'pending' | 'active' | 'revoked';
   downloadToken: string | null;
   createdAt: string;
@@ -41,11 +41,29 @@ export interface OrderStore {
 const TMP_STORE_PATH = path.join('/tmp', 'kairo-polar-orders.json');
 const LOCAL_STORE_PATH = path.join(process.cwd(), 'server', 'data', 'orders.json');
 
+/**
+ * Explicit environment selection so Sandbox and Production credentials
+ * are strictly isolated and never mixed.
+ */
 export function getPolarConfig() {
-  const accessToken = process.env.POLAR_ACCESS_TOKEN || '';
-  const webhookSecret = process.env.POLAR_WEBHOOK_SECRET || '';
-  const productId = process.env.POLAR_PRODUCT_ID || '';
-  const server = process.env.POLAR_SERVER === 'production' ? 'production' : 'sandbox';
+  const sandboxActive =
+    process.env.POLAR_SANDBOX_SERVER === 'sandbox' ||
+    process.env.POLAR_SERVER === 'sandbox';
+
+  const server: 'sandbox' | 'production' = sandboxActive ? 'sandbox' : 'production';
+
+  const accessToken = sandboxActive
+    ? process.env.POLAR_SANDBOX_ACCESS_TOKEN || ''
+    : process.env.POLAR_ACCESS_TOKEN || '';
+
+  const webhookSecret = sandboxActive
+    ? process.env.POLAR_SANDBOX_WEBHOOK_SECRET || ''
+    : process.env.POLAR_WEBHOOK_SECRET || '';
+
+  const productId = sandboxActive
+    ? process.env.POLAR_SANDBOX_PRODUCT_ID || ''
+    : process.env.POLAR_PRODUCT_ID || '';
+
   const successUrl = process.env.POLAR_SUCCESS_URL || '';
   const licenseBenefitId = process.env.POLAR_LICENSE_BENEFIT_ID || '';
   const installerFilename = process.env.INSTALLER_FILENAME || 'KairoSetup-1.00.exe';
@@ -58,10 +76,10 @@ export function getPolarConfig() {
       .digest('hex');
 
   return {
+    server,
     accessToken,
     webhookSecret,
     productId,
-    server,
     successUrl,
     licenseBenefitId,
     installerFilename,
@@ -197,16 +215,15 @@ export function verifyDownloadToken(
   }
 }
 
-export function generateFallbackLicenseKey(): string {
-  const bytes = crypto.randomBytes(8).toString('hex').toUpperCase();
-  return `KAIRO-${bytes.slice(0, 4)}-${bytes.slice(4, 8)}-${bytes.slice(8, 12)}-${bytes.slice(12, 16)}`;
-}
-
+/**
+ * Retrieve the Polar-generated license key from benefit grant properties
+ * or Polar's License Keys API. Never fabricates fake license keys.
+ */
 export async function resolvePolarLicenseKey(orderData: {
   customer_id?: string | null;
   benefit_id?: string | null;
   properties?: { license_key_id?: string; display_key?: string } | null;
-}): Promise<{ licenseKey: string; licenseSource: 'polar_benefit' | 'kairo_entitlement' }> {
+}): Promise<{ licenseKey: string | null; licenseSource?: 'polar_benefit' }> {
   if (orderData?.properties?.display_key) {
     return {
       licenseKey: orderData.properties.display_key,
@@ -224,8 +241,19 @@ export async function resolvePolarLicenseKey(orderData: {
         benefitId ? { benefit_id: benefitId } : {}
       );
       const items =
-        (list as unknown as { result?: { items?: Array<{ customer_id?: string; status?: string; key?: string }> }; items?: Array<{ customer_id?: string; status?: string; key?: string }> })?.result?.items ||
-        (list as unknown as { items?: Array<{ customer_id?: string; status?: string; key?: string }> })?.items ||
+        (
+          list as unknown as {
+            result?: {
+              items?: Array<{ customer_id?: string; status?: string; key?: string }>;
+            };
+            items?: Array<{ customer_id?: string; status?: string; key?: string }>;
+          }
+        )?.result?.items ||
+        (
+          list as unknown as {
+            items?: Array<{ customer_id?: string; status?: string; key?: string }>;
+          }
+        )?.items ||
         [];
 
       const match = items.find(
@@ -245,10 +273,7 @@ export async function resolvePolarLicenseKey(orderData: {
     }
   }
 
-  return {
-    licenseKey: generateFallbackLicenseKey(),
-    licenseSource: 'kairo_entitlement',
-  };
+  return { licenseKey: null };
 }
 
 export async function sendLicenseEmail({

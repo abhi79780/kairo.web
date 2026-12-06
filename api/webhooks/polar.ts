@@ -102,7 +102,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     const { licenseKey, licenseSource } = order?.licenseKey
       ? {
           licenseKey: order.licenseKey,
-          licenseSource: order.licenseSource || ('kairo_entitlement' as const),
+          licenseSource: order.licenseSource,
         }
       : await resolvePolarLicenseKey({ customer_id: customerId });
 
@@ -145,11 +145,11 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     if (webhookId) store.processedWebhookIds.push(webhookId);
     await writeStore(store);
 
-    if (!order.emailSentAt) {
+    if (order.licenseKey && !order.emailSentAt) {
       try {
         await sendLicenseEmail({
           email: customerEmail,
-          licenseKey,
+          licenseKey: order.licenseKey,
           downloadUrl,
           orderId,
         });
@@ -211,11 +211,26 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         benefit_id: benefitId,
         properties: properties || null,
       });
-      if (resolved.licenseSource === 'polar_benefit') {
+      if (resolved.licenseKey) {
         order.licenseKey = resolved.licenseKey;
-        order.licenseSource = 'polar_benefit';
+        order.licenseSource = resolved.licenseSource;
       }
       order.auditLog.push({ event: eventType, webhookId, at: now });
+
+      if (order.licenseKey && order.email && !order.emailSentAt && order.downloadToken && order.orderId) {
+        try {
+          const dlUrl = `${origin}/api/download?token=${encodeURIComponent(order.downloadToken)}`;
+          await sendLicenseEmail({
+            email: order.email,
+            licenseKey: order.licenseKey,
+            downloadUrl: dlUrl,
+            orderId: order.orderId,
+          });
+          order.emailSentAt = new Date().toISOString();
+        } catch (emailErr) {
+          console.error('[Email] Failed to send license email on benefit_grant:', emailErr);
+        }
+      }
     }
 
     if (webhookId) store.processedWebhookIds.push(webhookId);
