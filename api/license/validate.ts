@@ -78,8 +78,10 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         });
       }
 
-      // Confirm activation record still exists
-      await polar.licenseKeys.getActivation(payload.kid, payload.aid);
+      // Confirm activation record still exists when activation limit is used
+      if (payload.aid) {
+        await polar.licenseKeys.getActivation(payload.kid, payload.aid);
+      }
 
       return sendJson(res, 200, {
         valid: true,

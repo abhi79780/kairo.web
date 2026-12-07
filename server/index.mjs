@@ -23,7 +23,7 @@ fs.mkdirSync(RELEASES_DIR, { recursive: true });
 
 const PORT = Number(process.env.PORT || 4000);
 const APP_URL = process.env.APP_URL || 'http://localhost:5173';
-const INSTALLER_FILENAME = process.env.INSTALLER_FILENAME || 'Kairo-Windows-Installer.zip';
+const INSTALLER_FILENAME = process.env.INSTALLER_FILENAME || 'KairoSetup-1.00.exe';
 const INSTALLER_PATH = path.join(RELEASES_DIR, INSTALLER_FILENAME);
 const INSTALLER_STORAGE_URL = process.env.INSTALLER_STORAGE_URL || '';
 

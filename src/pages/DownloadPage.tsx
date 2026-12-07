@@ -70,11 +70,11 @@ export const DownloadPage: React.FC<DownloadPageProps> = ({ onBuyClick }) => {
               Download <strong>{SITE_CONFIG.installerFilename}</strong> (v
               {SITE_CONFIG.appVersion}) using the secure link from your purchase email.
             </li>
+            <li>Double-click <strong>{SITE_CONFIG.installerFilename}</strong> to run the Windows setup wizard.</li>
             <li>
-              Extract all files from the ZIP archive into the same folder (keep{' '}
-              <code>KairoSetup-1.00.exe</code> and all <code>.bin</code> files together).
+              If Windows SmartScreen prompts you, review the publisher details and
+              confirm installation.
             </li>
-            <li>Double-click <strong>KairoSetup-1.00.exe</strong> to run the Windows setup wizard.</li>
             <li>Launch {SITE_CONFIG.brandName} from your Desktop or Start Menu.</li>
           </ol>
         </div>

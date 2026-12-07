@@ -172,8 +172,8 @@ export const PurchaseSuccessPage: React.FC = () => {
               License Activation Steps
             </div>
             <ol className="text-xs text-slate-600 list-decimal list-inside space-y-0.5">
-              <li>Extract all files from {SITE_CONFIG.installerFilename} into a folder.</li>
-              <li>Run KairoSetup-1.00.exe on Windows 10/11 and enter your license key.</li>
+              <li>Run {SITE_CONFIG.installerFilename} on Windows 10/11.</li>
+              <li>Open Kairo and paste your emailed license key.</li>
             </ol>
           </div>
         </div>

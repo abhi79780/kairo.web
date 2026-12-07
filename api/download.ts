@@ -57,9 +57,9 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   }
 
   const cfg = getPolarConfig();
-  const filename = cfg.installerFilename || 'Kairo-Windows-Installer.zip';
+  const filename = cfg.installerFilename || 'KairoSetup-1.00.exe';
 
-  // Persistent external object storage / CDN (required on Vercel for ~3.5 GB ZIP)
+  // Persistent external object storage / CDN (required on Vercel for ~3.4 GB standalone EXE)
   if (cfg.installerStorageUrl) {
     res.statusCode = 302;
     res.setHeader('Location', cfg.installerStorageUrl);
@@ -78,10 +78,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
   const stat = fs.statSync(localInstaller);
   res.statusCode = 200;
-  res.setHeader(
-    'Content-Type',
-    filename.endsWith('.zip') ? 'application/zip' : 'application/octet-stream'
-  );
+  res.setHeader('Content-Type', 'application/octet-stream');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.setHeader('Content-Length', String(stat.size));
   res.setHeader('Cache-Control', 'no-store');

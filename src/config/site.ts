@@ -11,7 +11,7 @@ export const SITE_CONFIG = {
   productPrice: '$9.99',
   productCurrency: 'USD',
   appVersion: '1.0.0',
-  installerFilename: 'Kairo-Windows-Installer.zip',
+  installerFilename: 'KairoSetup-1.00.exe',
   installerUrl: import.meta.env.VITE_INSTALLER_URL || '',
   deviceActivationPolicy:
     'Device activation limits are configurable per license configuration and managed through your Polar license key.',
