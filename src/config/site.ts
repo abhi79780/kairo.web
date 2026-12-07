@@ -5,7 +5,7 @@ export const SITE_CONFIG = {
   supportEmail: 'team.kairo.app@gmail.com',
   xHandle: '@GetKairoAI',
   xUrl: 'https://x.com/GetKairoAI',
-  websiteUrl: 'https://kairo-nine-xi.vercel.app',
+  websiteUrl: 'https://use-kairo.vercel.app',
   productName: 'Kairo Lifetime License',
   productDescription: 'Lifetime license for the Kairo Windows desktop AI assistant.',
   productPrice: '$9.99',

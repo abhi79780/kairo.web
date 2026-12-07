@@ -175,11 +175,11 @@ export const PurchaseSuccessPage: React.FC = () => {
               Payment Verified • Lifetime Access Active
             </div>
             <h2 className="text-2xl sm:text-3xl font-extrabold text-[#0B1221]">
-              Your {SITE_CONFIG.brandName} purchase is confirmed!
+              Your {SITE_CONFIG.brandName} purchase is confirmed. Your download is starting.
             </h2>
             <p className="mt-2.5 text-sm font-semibold text-[#1E6BFF]">
               {downloadStarted
-                ? 'Your Kairo download is starting...'
+                ? 'Your Kairo purchase is confirmed. Your download is starting.'
                 : 'Preparing your Kairo installer download...'}
             </p>
             <p className="mt-2 text-sm text-slate-600 leading-relaxed">
@@ -198,7 +198,7 @@ export const PurchaseSuccessPage: React.FC = () => {
                   className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#1E6BFF] hover:bg-[#1557D6] text-white font-semibold py-3.5 px-6 text-sm shadow-[0_10px_25px_rgba(30,107,255,0.28)] transition"
                 >
                   <WindowsLogo size={15} />
-                  Download for Windows ({activeFilename})
+                  Download Kairo for Windows
                 </a>
               )}
               <Link

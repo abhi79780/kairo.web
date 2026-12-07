@@ -491,7 +491,7 @@ export function sendJson(res: ServerResponse, status: number, data: unknown) {
 export function getRequestOrigin(req: IncomingMessage): string {
   const proto = String(req.headers['x-forwarded-proto'] || 'https');
   const host = String(
-    req.headers['x-forwarded-host'] || req.headers.host || 'kairo-nine-xi.vercel.app'
+    req.headers['x-forwarded-host'] || req.headers.host || 'use-kairo.vercel.app'
   );
   return process.env.APP_URL || `${proto}://${host}`;
 }
