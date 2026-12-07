@@ -1,6 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { CheckCircle2, Clock, Mail, AlertCircle, UserCheck } from 'lucide-react';
+import {
+  CheckCircle2,
+  Clock,
+  Mail,
+  AlertCircle,
+  UserCheck,
+  RefreshCw,
+} from 'lucide-react';
 import { LegalLayout } from '../components/LegalLayout';
 import { KairoAppIcon, KairoMascot, WindowsLogo } from '../components/KairoBrand';
 import { SITE_CONFIG } from '../config/site';
@@ -25,56 +32,89 @@ export const PurchaseSuccessPage: React.FC = () => {
     '';
 
   const [order, setOrder] = useState<OrderStatusResponse | null>(null);
-  const [polling, setPolling] = useState<boolean>(Boolean(checkoutId));
+  const [polling, setPolling] = useState<boolean>(false);
+  const [timedOut, setTimedOut] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [downloadStarted, setDownloadStarted] = useState<boolean>(false);
+  const hasTriggeredDownloadRef = useRef<boolean>(false);
+  const pollRunRef = useRef<number>(0);
 
-  useEffect(() => {
-    if (authLoading) return;
-    if (!user) {
-      setPolling(false);
-      return;
+  const triggerDownload = useCallback((url: string, filename: string) => {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setDownloadStarted(true);
+  }, []);
+
+  const startPolling = useCallback(async () => {
+    if (!user) return;
+    const runId = ++pollRunRef.current;
+    setPolling(true);
+    setTimedOut(false);
+    setError(null);
+
+    for (let attempt = 0; attempt < 20; attempt++) {
+      if (pollRunRef.current !== runId) return;
+      try {
+        const token = await getIdToken();
+        if (!token) break;
+        const res = await fetch(
+          `/api/polar/order-status?checkout_id=${encodeURIComponent(checkoutId)}`,
+          {
+            headers: { Authorization: `Bearer ${token}` },
+          }
+        );
+
+        const rawText = await res.text();
+        if (res.ok && rawText.trim().startsWith('{')) {
+          const data: OrderStatusResponse = JSON.parse(rawText);
+          if (pollRunRef.current !== runId) return;
+          setOrder(data);
+
+          if (data.status === 'paid' && data.entitlement === 'active') {
+            setPolling(false);
+            if (data.downloadUrl && !hasTriggeredDownloadRef.current) {
+              hasTriggeredDownloadRef.current = true;
+              const fname =
+                data.installerFilename || SITE_CONFIG.installerFilename;
+              triggerDownload(data.downloadUrl, fname);
+            }
+            return;
+          }
+
+          if (data.status === 'refunded') {
+            setPolling(false);
+            return;
+          }
+        } else if (res.status === 404) {
+          setError('Order not found yet. Please wait a moment and try again.');
+        }
+      } catch {
+        // retry briefly on transient network error
+      }
+      await new Promise((r) => setTimeout(r, 1500));
     }
 
-    let cancelled = false;
+    if (pollRunRef.current === runId) {
+      setPolling(false);
+      setTimedOut(true);
+    }
+  }, [user, checkoutId, getIdToken, triggerDownload]);
 
-    const poll = async () => {
-      for (let attempt = 0; attempt < 20; attempt++) {
-        if (cancelled) return;
-        try {
-          const token = await getIdToken();
-          if (!token) break;
-          const res = await fetch(
-            `/api/polar/order-status?checkout_id=${encodeURIComponent(checkoutId)}`,
-            {
-              headers: { Authorization: `Bearer ${token}` },
-            }
-          );
-          if (res.ok) {
-            const data: OrderStatusResponse = await res.json();
-            if (cancelled) return;
-            setOrder(data);
-            if (data.status === 'paid' || data.status === 'refunded') {
-              setPolling(false);
-              return;
-            }
-          } else if (res.status === 404) {
-            setError('Order not found yet. Please check your Account Dashboard.');
-          }
-        } catch {
-          // retry briefly
-        }
-        await new Promise((r) => setTimeout(r, 1200));
-      }
-      if (!cancelled) {
-        setPolling(false);
-      }
-    };
-
-    poll();
+  useEffect(() => {
+    if (authLoading || !user) return;
+    startPolling();
     return () => {
-      cancelled = true;
+      pollRunRef.current++;
     };
-  }, [authLoading, user, checkoutId, getIdToken]);
+  }, [authLoading, user, startPolling]);
+
+  const activeFilename =
+    order?.installerFilename || SITE_CONFIG.installerFilename;
 
   return (
     <LegalLayout
@@ -90,7 +130,7 @@ export const PurchaseSuccessPage: React.FC = () => {
         {!authLoading && !user ? (
           <div className="max-w-lg mx-auto">
             <h2 className="text-2xl font-extrabold text-[#0B1221]">
-              Sign in to view your purchase status
+              Sign in to verify your purchase
             </h2>
             <p className="mt-2 text-sm text-slate-600">
               Sign in with your Kairo account to verify your payment entitlement and
@@ -128,7 +168,7 @@ export const PurchaseSuccessPage: React.FC = () => {
               for assistance.
             </p>
           </div>
-        ) : order?.status === 'paid' ? (
+        ) : order?.status === 'paid' && order.entitlement === 'active' ? (
           <div className="max-w-lg mx-auto">
             <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800 mb-3">
               <CheckCircle2 className="h-3.5 w-3.5" />
@@ -137,25 +177,28 @@ export const PurchaseSuccessPage: React.FC = () => {
             <h2 className="text-2xl sm:text-3xl font-extrabold text-[#0B1221]">
               Your {SITE_CONFIG.brandName} purchase is confirmed!
             </h2>
-            <p className="mt-2.5 text-sm text-slate-600 leading-relaxed">
-              Kairo Lifetime is now linked to your account (
+            <p className="mt-2.5 text-sm font-semibold text-[#1E6BFF]">
+              {downloadStarted
+                ? 'Your Kairo download is starting...'
+                : 'Preparing your Kairo installer download...'}
+            </p>
+            <p className="mt-2 text-sm text-slate-600 leading-relaxed">
+              Kairo Lifetime is linked to your account (
               <strong className="text-[#0B1221]">
                 {order.email || user?.email}
               </strong>
-              ). No manual license key is required—simply sign in inside the Kairo
-              Windows app.
+              ). Installer file: <code className="font-mono text-xs">{activeFilename}</code>
             </p>
 
             <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
               {order.downloadUrl && (
                 <a
                   href={order.downloadUrl}
-                  download={order.installerFilename || SITE_CONFIG.installerFilename}
+                  download={activeFilename}
                   className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#1E6BFF] hover:bg-[#1557D6] text-white font-semibold py-3.5 px-6 text-sm shadow-[0_10px_25px_rgba(30,107,255,0.28)] transition"
                 >
                   <WindowsLogo size={15} />
-                  Download for Windows (
-                  {order.installerFilename || SITE_CONFIG.installerFilename})
+                  Download for Windows ({activeFilename})
                 </a>
               )}
               <Link
@@ -166,19 +209,47 @@ export const PurchaseSuccessPage: React.FC = () => {
               </Link>
             </div>
           </div>
+        ) : timedOut ? (
+          <div className="max-w-lg mx-auto">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-800 mb-3">
+              <Clock className="h-3.5 w-3.5" />
+              Verification Still Pending
+            </div>
+            <h2 className="text-2xl font-extrabold text-[#0B1221]">
+              Payment confirmation is taking longer than usual
+            </h2>
+            <p className="mt-2.5 text-sm text-slate-600 leading-relaxed">
+              We have not received final confirmation from Polar yet. Please refresh this
+              page or click Check Again in a few seconds. If your payment completed,
+              your download will also be available in your{' '}
+              <Link to="/dashboard" className="text-[#1E6BFF] font-semibold hover:underline">
+                Account Dashboard
+              </Link>
+              .
+            </p>
+            <div className="mt-5 flex justify-center gap-3">
+              <button
+                type="button"
+                onClick={startPolling}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#1E6BFF] hover:bg-[#1557D6] text-white font-semibold py-3 px-5 text-sm shadow-sm transition cursor-pointer"
+              >
+                <RefreshCw className="h-4 w-4" />
+                Check Again
+              </button>
+            </div>
+          </div>
         ) : (
           <div className="max-w-lg mx-auto">
             <div className="inline-flex items-center gap-1.5 rounded-full bg-[#EAF2FF] px-3 py-1 text-xs font-bold text-[#1E6BFF] mb-3">
               <Clock className="h-3.5 w-3.5" />
-              {polling ? 'Confirming Polar Payment...' : 'Order Processing'}
+              {polling ? 'Verifying Polar Payment...' : 'Order Processing'}
             </div>
             <h2 className="text-2xl font-extrabold text-[#0B1221]">
               Your order is being processed
             </h2>
             <p className="mt-2.5 text-sm text-slate-600 leading-relaxed">
               We are confirming your Polar payment and linking Kairo Lifetime to your
-              account. Once confirmed, you can download Kairo and sign in directly on
-              Windows.
+              account. Your download will start automatically once verified.
             </p>
             {error && (
               <p className="mt-3 text-xs text-rose-600 font-medium">{error}</p>
@@ -193,8 +264,8 @@ export const PurchaseSuccessPage: React.FC = () => {
               Automatic Account Unlock
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              No manual license key needed. Install {SITE_CONFIG.installerFilename} and
-              sign in with your Kairo account email and password.
+              Install {activeFilename} on Windows 10/11 and sign in with your Kairo
+              account email and password.
             </p>
           </div>
 

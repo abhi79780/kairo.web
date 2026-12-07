@@ -6,6 +6,7 @@ import {
   sendJson,
 } from '../_lib/polar.js';
 import {
+  getAdminDb,
   getFirebaseInitError,
   sendUnauthorized,
   verifyFirebaseRequest,
@@ -37,6 +38,12 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     if (!user) {
       return sendUnauthorized(res, 'Invalid or missing Firebase ID token.');
     }
+    if (!(await getAdminDb())) {
+      return sendJson(res, 503, {
+        authenticated: false,
+        error: 'Firestore database is not configured.',
+      });
+    }
 
     const cfg = getPolarConfig();
     const record = await getUserEntitlement(user.uid, user.email);
@@ -44,7 +51,11 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
     const downloadUrl = hasLifetimeAccess
       ? `/api/download?token=${encodeURIComponent(
-          createDownloadToken(record.polarOrderId || `ord_${user.uid}`, user.email)
+          createDownloadToken(
+            record.polarOrderId || `ord_${user.uid}`,
+            user.email,
+            user.uid
+          )
         )}`
       : null;
 

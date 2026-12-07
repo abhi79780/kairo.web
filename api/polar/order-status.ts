@@ -6,6 +6,7 @@ import {
   sendJson,
 } from '../_lib/polar.js';
 import {
+  getAdminDb,
   getFirebaseInitError,
   sendUnauthorized,
   verifyFirebaseRequest,
@@ -29,6 +30,9 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     }
     if (!user) {
       return sendUnauthorized(res);
+    }
+    if (!(await getAdminDb())) {
+      return sendJson(res, 503, { error: 'Firestore database is not configured.' });
     }
 
   const url = new URL(req.url || '/', 'https://localhost');
@@ -94,7 +98,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
   const downloadToken = createDownloadToken(
     entitlement.polarOrderId || `ord_${user.uid}`,
-    entitlement.email
+    entitlement.email,
+    user.uid
   );
 
   return sendJson(res, 200, {

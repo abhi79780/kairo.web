@@ -90,6 +90,9 @@ export function getPolarConfig() {
   const licenseBenefitId = process.env.POLAR_LICENSE_BENEFIT_ID || '';
   const installerFilename = process.env.INSTALLER_FILENAME || 'KairoSetup-1.00.exe';
   const installerStorageUrl = process.env.INSTALLER_STORAGE_URL || '';
+  const hasDownloadSecret = Boolean(
+    process.env.DOWNLOAD_SECRET || webhookSecret || accessToken
+  );
   const downloadSecret =
     process.env.DOWNLOAD_SECRET ||
     crypto
@@ -109,6 +112,7 @@ export function getPolarConfig() {
     installerFilename,
     installerStorageUrl,
     downloadSecret,
+    hasDownloadSecret,
   } as const;
 }
 
@@ -201,10 +205,19 @@ export async function writeStore(store: OrderStore): Promise<void> {
   }
 }
 
-export function createDownloadToken(orderId: string, email: string): string {
+export function createDownloadToken(
+  orderId: string,
+  email: string,
+  uid: string
+): string {
+  const cleanUid = String(uid || '').trim();
+  if (!cleanUid) {
+    throw new Error('Cannot create download token without a Firebase UID.');
+  }
   const { downloadSecret } = getPolarConfig();
   const payload = {
     oid: orderId,
+    uid: cleanUid,
     email,
     exp: Date.now() + 1000 * 60 * 60 * 24 * 7,
   };
@@ -218,12 +231,15 @@ export function createDownloadToken(orderId: string, email: string): string {
 
 export function verifyDownloadToken(
   token: string
-): { oid: string; email: string; exp: number } | null {
+): { oid: string; uid: string; email: string; exp: number } | null {
   if (!token || !token.includes('.')) return null;
   const [encoded, sig] = token.split('.');
   if (!encoded || !sig) return null;
 
-  const { downloadSecret } = getPolarConfig();
+  const { downloadSecret, hasDownloadSecret } = getPolarConfig();
+  if (!hasDownloadSecret && process.env.NODE_ENV === 'production') {
+    return null;
+  }
   const expectedSig = crypto
     .createHmac('sha256', downloadSecret)
     .update(encoded)
@@ -238,9 +254,21 @@ export function verifyDownloadToken(
   try {
     const payload = JSON.parse(
       Buffer.from(encoded, 'base64url').toString('utf8')
-    ) as { oid: string; email: string; exp: number };
-    if (!payload.exp || Date.now() > payload.exp) return null;
-    return payload;
+    ) as { oid?: string; uid?: string; email?: string; exp?: number };
+    if (
+      !payload.oid ||
+      !payload.uid ||
+      typeof payload.exp !== 'number' ||
+      Date.now() > payload.exp
+    ) {
+      return null;
+    }
+    return {
+      oid: payload.oid,
+      uid: payload.uid,
+      email: payload.email || '',
+      exp: payload.exp,
+    };
   } catch {
     return null;
   }

@@ -121,7 +121,11 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
     if (!alreadyPaid && !order.emailSentAt && customerEmail) {
       try {
-        const downloadToken = createDownloadToken(orderId, customerEmail);
+        const downloadToken = createDownloadToken(
+          orderId,
+          customerEmail,
+          firebaseUid
+        );
         const downloadUrl = `${origin}/api/download?token=${encodeURIComponent(downloadToken)}`;
         await sendAccountConfirmationEmail({
           email: customerEmail,
