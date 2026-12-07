@@ -2,8 +2,6 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { createPolar, webhooks } from '@polar-sh/sdk/2026-10';
-import nodemailer from 'nodemailer';
 
 export interface OrderAuditEntry {
   event: string;
@@ -114,13 +112,20 @@ export function getPolarConfig() {
   } as const;
 }
 
-export function getPolarClient() {
+export async function getPolarClient() {
   const cfg = getPolarConfig();
   if (!cfg.accessToken) return null;
+  console.info('[PolarInit] stage=sdk_init', { environment: cfg.server });
+  const { createPolar } = await import('@polar-sh/sdk/2026-10');
   return createPolar({
     accessToken: cfg.accessToken,
     environment: cfg.server,
   });
+}
+
+export async function getPolarWebhooks() {
+  const { webhooks } = await import('@polar-sh/sdk/2026-10');
+  return webhooks;
 }
 
 function getKvCredentials() {
@@ -289,7 +294,7 @@ export async function resolvePolarOrganizationId(): Promise<string | null> {
   if (process.env.POLAR_ORGANIZATION_ID) {
     return process.env.POLAR_ORGANIZATION_ID.trim();
   }
-  const polar = getPolarClient();
+  const polar = await getPolarClient();
   const cfg = getPolarConfig();
   if (!polar || !cfg.productId) return null;
 
@@ -319,7 +324,7 @@ export async function resolvePolarLicenseKey(orderData: {
     };
   }
 
-  const polar = getPolarClient();
+  const polar = await getPolarClient();
   const cfg = getPolarConfig();
 
   if (polar && orderData?.customer_id) {
@@ -377,6 +382,7 @@ export async function sendAccountConfirmationEmail({
   const from = process.env.EMAIL_FROM || 'Kairo AI <team.kairo.app@gmail.com>';
   const subject = 'Your Kairo Lifetime Purchase & Windows Download';
 
+  const { default: nodemailer } = await import('nodemailer');
   const transporter =
     process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS
       ? nodemailer.createTransport({
@@ -459,5 +465,3 @@ export function getRequestOrigin(req: IncomingMessage): string {
   );
   return process.env.APP_URL || `${proto}://${host}`;
 }
-
-export { webhooks };

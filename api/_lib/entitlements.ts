@@ -69,7 +69,7 @@ function writeFallbackDb(db: LocalFallbackDb): void {
 
 export async function isWebhookProcessed(webhookId: string): Promise<boolean> {
   if (!webhookId) return false;
-  const db = getAdminDb();
+  const db = await getAdminDb();
   if (db) {
     const doc = await db.collection('polar_webhooks').doc(webhookId).get();
     return doc.exists;
@@ -88,7 +88,7 @@ export async function markWebhookProcessed(
     eventType,
     processedAt: new Date().toISOString(),
   };
-  const db = getAdminDb();
+  const db = await getAdminDb();
   if (db) {
     await db.collection('polar_webhooks').doc(webhookId).set(payload);
     return;
@@ -102,7 +102,7 @@ export async function getUserEntitlement(
   uid: string,
   fallbackEmail = ''
 ): Promise<UserEntitlementRecord> {
-  const db = getAdminDb();
+  const db = await getAdminDb();
   if (db) {
     const userRef = db.collection('users').doc(uid);
     const snap = await userRef.get();
@@ -176,7 +176,7 @@ export async function grantLifetimeEntitlement({
   webhookId?: string;
 }): Promise<{ alreadyPaid: boolean; order: PolarOrderAuditRecord }> {
   const now = new Date().toISOString();
-  const db = getAdminDb();
+  const db = await getAdminDb();
 
   if (db) {
     const orderRef = db.collection('polar_orders').doc(orderId);
@@ -264,7 +264,7 @@ export async function grantLifetimeEntitlement({
 
 export async function markOrderEmailSent(orderId: string): Promise<void> {
   const now = new Date().toISOString();
-  const db = getAdminDb();
+  const db = await getAdminDb();
   if (db) {
     await db
       .collection('polar_orders')
@@ -291,7 +291,7 @@ export async function revokeEntitlementByOrder({
   reason?: string;
 }): Promise<string | null> {
   const now = new Date().toISOString();
-  const db = getAdminDb();
+  const db = await getAdminDb();
 
   if (db) {
     const orderRef = db.collection('polar_orders').doc(orderId);
@@ -343,7 +343,7 @@ export async function registerUserDevice(
   device: { deviceId: string; deviceName: string; platform?: string }
 ): Promise<RegisteredDevice[]> {
   const now = new Date().toISOString();
-  const db = getAdminDb();
+  const db = await getAdminDb();
 
   if (db) {
     const devRef = db
@@ -389,7 +389,7 @@ export async function deactivateUserDevice(
   uid: string,
   deviceId: string
 ): Promise<RegisteredDevice[]> {
-  const db = getAdminDb();
+  const db = await getAdminDb();
   if (db) {
     await db
       .collection('users')

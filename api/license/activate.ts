@@ -38,7 +38,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   }
 
   const cfg = getPolarConfig();
-  const polar = getPolarClient();
+  const polar = await getPolarClient();
 
   if (!polar || cfg.missingCheckoutVars.length > 0) {
     return sendJson(res, 500, {

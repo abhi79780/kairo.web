@@ -27,7 +27,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   }
 
   // When Firestore is configured, verify order has not been refunded or revoked
-  const db = getAdminDb();
+  const db = await getAdminDb();
   if (db) {
     const orderSnap = await db.collection('polar_orders').doc(payload.oid).get();
     if (orderSnap.exists) {

@@ -39,7 +39,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
   // If webhook hasn't arrived yet and checkout_id is provided, verify directly with Polar API
   if (entitlement.entitlement === 'none' && checkoutId) {
-    const polar = getPolarClient();
+    const polar = await getPolarClient();
     if (polar) {
       try {
         const checkout = (await polar.checkouts.get(checkoutId)) as unknown as {

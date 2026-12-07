@@ -39,7 +39,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   }
 
   // Fallback: check Polar License Keys API if configured
-  const polar = getPolarClient();
+  const polar = await getPolarClient();
   if (polar) {
     try {
       const list = await polar.licenseKeys.list({});

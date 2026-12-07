@@ -1,7 +1,4 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { cert, getApp, getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
-import { getFirestore } from 'firebase-admin/firestore';
 
 export interface VerifiedFirebaseUser {
   uid: string;
@@ -34,13 +31,23 @@ export function getFirebaseInitError(): string | null {
   return lastInitError;
 }
 
-export function getFirebaseAdminApp() {
-  if (getApps().length > 0) {
-    lastInitError = null;
-    return getApp();
-  }
-
+export async function getFirebaseAdminApp() {
   try {
+    console.info('[FirebaseInit] stage=import_app');
+    const appMod = await import('firebase-admin/app');
+
+    if (appMod.getApps().length > 0) {
+      lastInitError = null;
+      return appMod.getApp();
+    }
+
+    console.info('[FirebaseInit] stage=credential_init', {
+      hasServiceAccountJson: Boolean(process.env.FIREBASE_SERVICE_ACCOUNT_JSON),
+      hasProjectId: Boolean(process.env.FIREBASE_PROJECT_ID),
+      hasClientEmail: Boolean(process.env.FIREBASE_CLIENT_EMAIL),
+      hasPrivateKey: Boolean(process.env.FIREBASE_PRIVATE_KEY),
+    });
+
     if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
       const parsed = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON) as {
         project_id?: string;
@@ -52,8 +59,8 @@ export function getFirebaseAdminApp() {
         return null;
       }
       lastInitError = null;
-      return initializeApp({
-        credential: cert({
+      return appMod.initializeApp({
+        credential: appMod.cert({
           projectId: parsed.project_id,
           clientEmail: parsed.client_email,
           privateKey: normalizePrivateKey(parsed.private_key),
@@ -76,8 +83,8 @@ export function getFirebaseAdminApp() {
     }
 
     lastInitError = null;
-    return initializeApp({
-      credential: cert({
+    return appMod.initializeApp({
+      credential: appMod.cert({
         projectId,
         clientEmail,
         privateKey,
@@ -86,27 +93,39 @@ export function getFirebaseAdminApp() {
   } catch (err) {
     const safeMsg = err instanceof Error ? err.message : 'Unknown initialization error';
     lastInitError = `Firebase Admin initialization failed: ${safeMsg}`;
-    console.error('[Firebase Admin] Init error:', safeMsg);
+    console.error('[FirebaseInit] Failed:', {
+      message: safeMsg,
+      stack: err instanceof Error ? err.stack?.slice(0, 600) : undefined,
+    });
     return null;
   }
 }
 
-export function getAdminAuth() {
+export async function getAdminAuth() {
   try {
-    const app = getFirebaseAdminApp();
-    return app ? getAuth(app) : null;
+    const app = await getFirebaseAdminApp();
+    if (!app) return null;
+    console.info('[FirebaseInit] stage=auth_init');
+    const authMod = await import('firebase-admin/auth');
+    return authMod.getAuth(app);
   } catch (err) {
-    lastInitError = err instanceof Error ? err.message : 'Failed to initialize Firebase Auth';
+    const safeMsg = err instanceof Error ? err.message : 'Failed to initialize Firebase Auth';
+    lastInitError = `Firebase Auth initialization failed: ${safeMsg}`;
+    console.error('[FirebaseInit] Auth init failed:', safeMsg);
     return null;
   }
 }
 
-export function getAdminDb() {
+export async function getAdminDb() {
   try {
-    const app = getFirebaseAdminApp();
-    return app ? getFirestore(app) : null;
+    const app = await getFirebaseAdminApp();
+    if (!app) return null;
+    console.info('[FirebaseInit] stage=firestore_init');
+    const fsMod = await import('firebase-admin/firestore');
+    return fsMod.getFirestore(app);
   } catch (err) {
-    lastInitError = err instanceof Error ? err.message : 'Failed to initialize Firestore';
+    const safeMsg = err instanceof Error ? err.message : 'Failed to initialize Firestore';
+    console.error('[FirebaseInit] Firestore init failed:', safeMsg);
     return null;
   }
 }
@@ -120,7 +139,7 @@ export async function verifyFirebaseRequest(
   req: IncomingMessage,
   bodyToken?: string
 ): Promise<VerifiedFirebaseUser | null> {
-  const auth = getAdminAuth();
+  const auth = await getAdminAuth();
   if (!auth) {
     return null;
   }

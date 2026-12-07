@@ -3,11 +3,11 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   createDownloadToken,
   getPolarConfig,
+  getPolarWebhooks,
   getRequestOrigin,
   readRawBody,
   sendAccountConfirmationEmail,
   sendJson,
-  webhooks,
 } from '../_lib/polar.js';
 import {
   grantLifetimeEntitlement,
@@ -43,6 +43,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     'webhook-signature': String(req.headers['webhook-signature'] || ''),
   };
 
+  const webhooks = await getPolarWebhooks();
   let event: Awaited<ReturnType<typeof webhooks.validateEvent>>;
   try {
     event = await webhooks.validateEvent(rawBody, headers, cfg.webhookSecret);

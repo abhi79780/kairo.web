@@ -35,7 +35,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   const licenseKey = String(body.licenseKey || '').trim();
 
   const cfg = getPolarConfig();
-  const polar = getPolarClient();
+  const polar = await getPolarClient();
 
   if (!polar) {
     return sendJson(res, 500, {

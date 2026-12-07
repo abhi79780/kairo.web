@@ -46,7 +46,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     }
 
     const cfg = getPolarConfig();
-    const polar = getPolarClient();
+    const polar = await getPolarClient();
 
     console.info('[Polar Checkout] Config diagnostics:', {
       environment: cfg.server,
