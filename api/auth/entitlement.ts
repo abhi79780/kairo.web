@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   createDownloadToken,
@@ -45,16 +46,20 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       });
     }
 
+    const requestId = crypto.randomUUID().slice(0, 8);
     const cfg = getPolarConfig();
-    const { entitlement: record, polarError } =
+    const { entitlement: record, polarError, errorCode } =
       await reconcilePolarOrderForUser({
         uid: user.uid,
         email: user.email,
+        requestId,
       });
 
     if (record.entitlement === 'none' && polarError) {
-      return sendJson(res, 503, {
+      return sendJson(res, 502, {
         authenticated: true,
+        code: errorCode || 'POLAR_API_ERROR',
+        requestId,
         error:
           'Unable to verify purchase status with Polar right now. Please retry.',
       });

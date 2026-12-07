@@ -46,6 +46,7 @@ export interface ReconcileResult {
   reconciled: boolean;
   entitlement: UserEntitlementRecord;
   polarError: string | null;
+  errorCode?: 'POLAR_API_ERROR' | 'FIRESTORE_WRITE_FAILED' | null;
 }
 
 function extractOrders(listRes: unknown): PolarOrderLike[] {
@@ -77,6 +78,7 @@ export async function reconcilePolarOrderForUser(params: {
   uid: string;
   email: string;
   checkoutId?: string;
+  requestId?: string;
   polarClient?: PolarClientLike | null;
   productIdOverride?: string;
   getEntitlementFn?: typeof getUserEntitlement;
@@ -86,6 +88,7 @@ export async function reconcilePolarOrderForUser(params: {
     uid,
     email,
     checkoutId = '',
+    requestId = 'reconcile',
     polarClient,
     productIdOverride,
     getEntitlementFn = getUserEntitlement,
@@ -106,10 +109,17 @@ export async function reconcilePolarOrderForUser(params: {
       : ((await getPolarClient()) as unknown as PolarClientLike | null);
 
   if (!polar) {
+    const missing =
+      cfg.missingCheckoutVars.length > 0
+        ? cfg.missingCheckoutVars.join(', ')
+        : cfg.server === 'production'
+          ? 'POLAR_ACCESS_TOKEN'
+          : 'POLAR_SANDBOX_ACCESS_TOKEN';
     return {
       reconciled: false,
       entitlement: current,
-      polarError: 'Polar API client is not configured.',
+      polarError: `Missing required Polar ${cfg.server} environment variable(s): ${missing}.`,
+      errorCode: 'POLAR_API_ERROR',
     };
   }
 
@@ -141,80 +151,119 @@ export async function reconcilePolarOrderForUser(params: {
     });
 
     if (validPaidOrder && validPaidOrder.id) {
-      await grantEntitlementFn({
-        uid,
-        email: email || validPaidOrder.customer?.email || '',
-        orderId: validPaidOrder.id,
-        checkoutId: validPaidOrder.checkout_id || checkoutId || null,
-        customerId: validPaidOrder.customer_id || null,
-        productId: validPaidOrder.product_id || expectedProductId,
-        amount: Number(validPaidOrder.amount ?? 999),
-        currency: String(validPaidOrder.currency || 'USD').toUpperCase(),
-      });
+      try {
+        await grantEntitlementFn({
+          uid,
+          email: email || validPaidOrder.customer?.email || '',
+          orderId: validPaidOrder.id,
+          checkoutId: validPaidOrder.checkout_id || checkoutId || null,
+          customerId: validPaidOrder.customer_id || null,
+          productId: validPaidOrder.product_id || expectedProductId,
+          amount: Number(validPaidOrder.amount ?? 999),
+          currency: String(validPaidOrder.currency || 'USD').toUpperCase(),
+        });
+      } catch (fsErr) {
+        const fsMsg =
+          fsErr instanceof Error ? fsErr.message : 'Firestore entitlement write failed';
+        console.error('[Polar Reconcile] Firestore write failed:', {
+          requestId,
+          uid,
+          orderId: validPaidOrder.id,
+          error: fsMsg.slice(0, 200),
+        });
+        return {
+          reconciled: false,
+          entitlement: current,
+          polarError: `Firestore entitlement write failed: ${fsMsg}`,
+          errorCode: 'FIRESTORE_WRITE_FAILED',
+        };
+      }
       const updated = await getEntitlementFn(uid, email);
       console.info('[Polar Reconcile] Entitlement activated from Polar order:', {
+        requestId,
         uid,
         orderId: validPaidOrder.id,
         entitlement: updated.entitlement,
       });
-      return { reconciled: true, entitlement: updated, polarError: null };
+      return { reconciled: true, entitlement: updated, polarError: null, errorCode: null };
     }
 
     // 3. Fallback: verify checkout directly if checkout_id is present and order hasn't materialized yet
-    if (checkoutId) {
-      const checkout = (await polar.checkouts.get(checkoutId)) as PolarCheckoutLike;
-      const checkoutUid = String(
-        checkout?.metadata?.firebase_uid || checkout?.external_customer_id || ''
-      ).trim();
-      const productMatches =
-        !expectedProductId ||
-        !checkout?.product_id ||
-        checkout.product_id === expectedProductId;
+    if (checkoutId && checkoutId !== '{CHECKOUT_ID}') {
+      try {
+        const checkout = (await polar.checkouts.get(checkoutId)) as PolarCheckoutLike;
+        const checkoutUid = String(
+          checkout?.metadata?.firebase_uid || checkout?.external_customer_id || ''
+        ).trim();
+        const productMatches =
+          !expectedProductId ||
+          !checkout?.product_id ||
+          checkout.product_id === expectedProductId;
 
-      if (
-        checkout?.status === 'succeeded' &&
-        checkoutUid === uid &&
-        productMatches
-      ) {
-        const syntheticOrderId = `ord_chk_${checkoutId}`;
-        await grantEntitlementFn({
+        if (
+          (checkout?.status === 'succeeded' || checkout?.status === 'confirmed') &&
+          checkoutUid === uid &&
+          productMatches
+        ) {
+          const syntheticOrderId = `ord_chk_${checkoutId}`;
+          await grantEntitlementFn({
+            uid,
+            email: email || checkout.customer_email || '',
+            orderId: syntheticOrderId,
+            checkoutId,
+            customerId: checkout.customer_id || null,
+            productId: checkout.product_id || expectedProductId,
+            amount: Number(checkout.amount ?? 999),
+            currency: String(checkout.currency || 'USD').toUpperCase(),
+          });
+          const updated = await getEntitlementFn(uid, email);
+          console.info('[Polar Reconcile] Entitlement activated from Polar checkout:', {
+            requestId,
+            uid,
+            checkoutId,
+            orderId: syntheticOrderId,
+            entitlement: updated.entitlement,
+          });
+          return { reconciled: true, entitlement: updated, polarError: null, errorCode: null };
+        }
+      } catch (chkErr) {
+        const errObj = chkErr as { statusCode?: number; status?: number; message?: string };
+        const status = errObj?.statusCode || errObj?.status;
+        // Ignore 404 on stale/invalid checkout_id when orders.list already succeeded
+        if (status !== 404) {
+          throw chkErr;
+        }
+        console.warn('[Polar Reconcile] Checkout lookup returned 404:', {
+          requestId,
           uid,
-          email: email || checkout.customer_email || '',
-          orderId: syntheticOrderId,
           checkoutId,
-          customerId: checkout.customer_id || null,
-          productId: checkout.product_id || expectedProductId,
-          amount: Number(checkout.amount ?? 999),
-          currency: String(checkout.currency || 'USD').toUpperCase(),
         });
-        const updated = await getEntitlementFn(uid, email);
-        console.info('[Polar Reconcile] Entitlement activated from Polar checkout:', {
-          uid,
-          checkoutId,
-          orderId: syntheticOrderId,
-          entitlement: updated.entitlement,
-        });
-        return { reconciled: true, entitlement: updated, polarError: null };
       }
     }
 
     console.info('[Polar Reconcile] No paid order found yet for user:', {
+      requestId,
       uid,
       hasCheckoutId: Boolean(checkoutId),
     });
-    return { reconciled: false, entitlement: current, polarError: null };
+    return { reconciled: false, entitlement: current, polarError: null, errorCode: null };
   } catch (err) {
+    const errObj = err as { statusCode?: number; status?: number; message?: string };
+    const status = errObj?.statusCode || errObj?.status || null;
     const safeMsg =
       err instanceof Error ? err.message : 'Polar reconciliation request failed';
     console.error('[Polar Reconcile] Temporary Polar API error:', {
+      requestId,
       uid,
       hasCheckoutId: Boolean(checkoutId),
+      polarStatus: status,
       error: safeMsg.slice(0, 200),
     });
     return {
       reconciled: false,
       entitlement: current,
       polarError: safeMsg,
+      errorCode: 'POLAR_API_ERROR',
     };
   }
 }

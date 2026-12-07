@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   createDownloadToken,
@@ -31,15 +32,17 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       return sendJson(res, 503, { error: 'Firestore database is not configured.' });
     }
 
+    const requestId = crypto.randomUUID().slice(0, 8);
     const url = new URL(req.url || '/', 'https://localhost');
     const checkoutId = String(url.searchParams.get('checkout_id') || '').trim();
 
     const cfg = getPolarConfig();
-    const { reconciled, entitlement, polarError } =
+    const { reconciled, entitlement, polarError, errorCode } =
       await reconcilePolarOrderForUser({
         uid: user.uid,
         email: user.email,
         checkoutId,
+        requestId,
       });
 
     if (entitlement.entitlement === 'revoked') {
@@ -72,6 +75,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     if (polarError) {
       return sendJson(res, 502, {
         status: 'error',
+        code: errorCode || 'POLAR_API_ERROR',
+        requestId,
         entitlement: 'none',
         error: 'Temporary Polar verification error. Please retry in a moment.',
       });

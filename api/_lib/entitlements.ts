@@ -188,6 +188,14 @@ export async function grantLifetimeEntitlement({
       };
     }
 
+    const auditEntry: { event: string; webhookId?: string; at: string } = {
+      event: 'order.paid',
+      at: now,
+    };
+    if (webhookId) {
+      auditEntry.webhookId = webhookId;
+    }
+
     const orderRecord: PolarOrderAuditRecord = {
       orderId,
       checkoutId,
@@ -197,7 +205,7 @@ export async function grantLifetimeEntitlement({
       status: 'paid',
       amount,
       currency,
-      auditLog: [{ event: 'order.paid', webhookId, at: now }],
+      auditLog: [auditEntry],
       updatedAt: now,
     };
 
@@ -299,7 +307,15 @@ export async function revokeEntitlementByOrder({
     if (!snap.exists) return null;
 
     const order = snap.data() as PolarOrderAuditRecord;
-    const auditLog = [...(order.auditLog || []), { event: eventType, webhookId, reason, at: now }];
+    const revokeEntry: {
+      event: string;
+      webhookId?: string;
+      reason?: string;
+      at: string;
+    } = { event: eventType, at: now };
+    if (webhookId) revokeEntry.webhookId = webhookId;
+    if (reason) revokeEntry.reason = reason;
+    const auditLog = [...(order.auditLog || []), revokeEntry];
     await orderRef.set(
       { status: 'refunded', auditLog, updatedAt: now },
       { merge: true }

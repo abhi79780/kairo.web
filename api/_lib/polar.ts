@@ -44,6 +44,9 @@ const LOCAL_STORE_PATH = path.join(process.cwd(), 'server', 'data', 'orders.json
  * are strictly isolated and never mixed or silently fallen back.
  */
 export function getPolarConfig() {
+  const vercelEnv = (process.env.VERCEL_ENV || '').trim().toLowerCase();
+  const isVercelProduction = vercelEnv === 'production';
+
   const explicitMode = (
     process.env.POLAR_MODE ||
     process.env.POLAR_SERVER ||
@@ -56,14 +59,28 @@ export function getPolarConfig() {
     .trim()
     .toLowerCase();
 
-  const sandboxActive =
+  const sandboxRequested =
     explicitMode === 'sandbox' ||
     sandboxServerVal === 'sandbox' ||
     sandboxServerVal === 'true' ||
     sandboxServerVal === '1' ||
     sandboxServerVal.includes('sandbox-api.polar.sh');
 
-  const server: 'sandbox' | 'production' = sandboxActive ? 'sandbox' : 'production';
+  if (isVercelProduction && sandboxRequested) {
+    console.warn(
+      '[PolarConfig] Ignoring sandbox override in Vercel production; using Polar production.'
+    );
+  }
+
+  // Vercel Production ALWAYS uses Polar Production and never falls back to Sandbox.
+  // Preview and Development retain their separate Sandbox configuration.
+  const server: 'sandbox' | 'production' = isVercelProduction
+    ? 'production'
+    : sandboxRequested
+      ? 'sandbox'
+      : 'production';
+
+  const sandboxActive = server === 'sandbox';
 
   const accessTokenName = sandboxActive
     ? 'POLAR_SANDBOX_ACCESS_TOKEN'
@@ -120,8 +137,19 @@ export function getPolarConfig() {
 
 export async function getPolarClient() {
   const cfg = getPolarConfig();
-  if (!cfg.accessToken) return null;
-  console.info('[PolarInit] stage=sdk_init', { environment: cfg.server });
+  if (!cfg.accessToken) {
+    console.error('[PolarInit] Missing Polar API credentials:', {
+      environment: cfg.server,
+      vercelEnv: (process.env.VERCEL_ENV || 'local').trim() || 'local',
+      missing: cfg.missingCheckoutVars,
+    });
+    return null;
+  }
+  console.info('[PolarInit] stage=sdk_init', {
+    environment: cfg.server,
+    vercelEnv: (process.env.VERCEL_ENV || 'local').trim() || 'local',
+    productIdConfigured: Boolean(cfg.productId),
+  });
   const { createPolar } = await import('@polar-sh/sdk/2026-10');
   return createPolar({
     accessToken: cfg.accessToken,

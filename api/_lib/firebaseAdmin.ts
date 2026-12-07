@@ -6,6 +6,7 @@ export interface VerifiedFirebaseUser {
 }
 
 let lastInitError: string | null = null;
+let firestoreConfigured = false;
 
 function normalizePrivateKey(raw: string): string {
   let key = raw.trim();
@@ -122,7 +123,16 @@ export async function getAdminDb() {
     if (!app) return null;
     console.info('[FirebaseInit] stage=firestore_init');
     const fsMod = await import('firebase-admin/firestore');
-    return fsMod.getFirestore(app);
+    const db = fsMod.getFirestore(app);
+    if (!firestoreConfigured) {
+      try {
+        db.settings({ ignoreUndefinedProperties: true });
+      } catch {
+        // settings() may only be called before first Firestore operation
+      }
+      firestoreConfigured = true;
+    }
+    return db;
   } catch (err) {
     const safeMsg = err instanceof Error ? err.message : 'Failed to initialize Firestore';
     console.error('[FirebaseInit] Firestore init failed:', safeMsg);
