@@ -4,10 +4,13 @@ import {
   getPolarConfig,
   getRequestOrigin,
   readJsonBody,
-  readStore,
   sendJson,
-  writeStore,
 } from '../_lib/polar.js';
+import {
+  sendUnauthorized,
+  verifyFirebaseRequest,
+} from '../_lib/firebaseAdmin.js';
+import { getUserEntitlement } from '../_lib/entitlements.js';
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
   if (req.method !== 'POST') {
@@ -15,18 +18,25 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     return sendJson(res, 405, { error: 'Method not allowed' });
   }
 
-  let body: { email?: string; name?: string } = {};
+  // Require authenticated Firebase user (never trust frontend-supplied UID)
+  const user = await verifyFirebaseRequest(req);
+  if (!user) {
+    return sendUnauthorized(res, 'Please sign in to your Kairo account before purchasing.');
+  }
+
+  let body: { name?: string } = {};
   try {
-    body = await readJsonBody<{ email?: string; name?: string }>(req);
+    body = await readJsonBody<{ name?: string }>(req);
   } catch {
     return sendJson(res, 400, { error: 'Invalid JSON request body.' });
   }
 
-  const email = String(body.email || '').trim().toLowerCase();
-  const name = String(body.name || '').trim();
-
-  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    return sendJson(res, 400, { error: 'Please enter a valid email address.' });
+  // Prevent duplicate purchase if account already owns Kairo Lifetime
+  const current = await getUserEntitlement(user.uid, user.email);
+  if (current.entitlement === 'active') {
+    return sendJson(res, 409, {
+      error: 'Your account already has an active Kairo Lifetime entitlement.',
+    });
   }
 
   const cfg = getPolarConfig();
@@ -36,7 +46,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     environment: cfg.server,
     tokenConfigured: Boolean(cfg.accessToken),
     productIdConfigured: Boolean(cfg.productId),
-    missingVars: cfg.missingCheckoutVars,
+    uid: user.uid,
   });
 
   if (!polar || cfg.missingCheckoutVars.length > 0) {
@@ -45,83 +55,49 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     });
   }
 
-  // Verify the selected product ID belongs to the active Polar organization
   try {
     const product = (await polar.products.get(cfg.productId)) as unknown as {
       id?: string;
-      name?: string;
-      organization_id?: string;
       is_archived?: boolean;
-      is_recurring?: boolean;
     };
-
     if (product?.is_archived) {
       return sendJson(res, 400, {
-        error: `Polar ${cfg.server} product (${cfg.productId}) is archived and cannot be purchased.`,
+        error: `Polar ${cfg.server} product (${cfg.productId}) is archived.`,
       });
     }
-
-    console.info('[Polar Checkout] Verified product:', {
-      environment: cfg.server,
-      productId: product?.id || cfg.productId,
-      organizationId: product?.organization_id || null,
-      isRecurring: Boolean(product?.is_recurring),
-    });
   } catch (prodErr: unknown) {
-    const pErr = prodErr as { statusCode?: number; status?: number; message?: string };
+    const pErr = prodErr as { statusCode?: number; status?: number };
     const statusCode = pErr?.statusCode || pErr?.status || 502;
-    console.error('[Polar Checkout] Product verification failed:', {
-      environment: cfg.server,
-      statusCode,
-      productId: cfg.productId,
-    });
     return sendJson(res, 502, {
-      error: `Polar ${cfg.server} product verification failed (HTTP ${statusCode}): confirm POLAR_${
-        cfg.server === 'sandbox' ? 'SANDBOX_' : ''
-      }PRODUCT_ID belongs to the ${cfg.server} organization for your access token.`,
+      error: `Polar ${cfg.server} product verification failed (HTTP ${statusCode}).`,
     });
   }
 
   const origin = getRequestOrigin(req);
   const successUrl =
     cfg.successUrl || `${origin}/purchase-success?checkout_id={CHECKOUT_ID}`;
-  const returnUrl = origin;
+  const name = String(body.name || '').trim();
 
   try {
     const checkout = await polar.checkouts.create({
       products: [cfg.productId],
       success_url: successUrl,
-      return_url: returnUrl,
-      customer_email: email,
+      return_url: origin,
+      external_customer_id: user.uid,
+      customer_email: user.email,
       ...(name ? { customer_name: name } : {}),
       metadata: {
+        firebase_uid: user.uid,
         product: 'kairo_lifetime_license',
         environment: cfg.server,
       },
     });
 
-    console.info('[Polar Checkout] Session created:', {
+    console.info('[Polar Checkout] Session created for authenticated user:', {
       environment: cfg.server,
       checkoutId: checkout.id,
-      status: checkout.status,
+      uid: user.uid,
     });
-
-    const store = await readStore();
-    store.orders.push({
-      orderId: null,
-      checkoutId: checkout.id,
-      productId: cfg.productId,
-      email,
-      status: 'pending',
-      amount: 999,
-      currency: 'USD',
-      licenseKey: null,
-      licenseStatus: 'pending',
-      downloadToken: null,
-      createdAt: new Date().toISOString(),
-      auditLog: [{ event: `checkout.created.${cfg.server}`, at: new Date().toISOString() }],
-    });
-    await writeStore(store);
 
     return sendJson(res, 200, {
       mode: 'polar',

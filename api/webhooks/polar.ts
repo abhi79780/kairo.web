@@ -5,15 +5,18 @@ import {
   getPolarConfig,
   getRequestOrigin,
   readRawBody,
-  readStore,
-  resolvePolarLicenseKey,
+  sendAccountConfirmationEmail,
   sendJson,
-  sendLicenseEmail,
   webhooks,
-  writeStore,
 } from '../_lib/polar.js';
+import {
+  grantLifetimeEntitlement,
+  isWebhookProcessed,
+  markOrderEmailSent,
+  markWebhookProcessed,
+  revokeEntitlementByOrder,
+} from '../_lib/entitlements.js';
 
-// Disable automatic body parsing so Polar webhook signature verification uses exact raw bytes
 export const config = {
   api: {
     bodyParser: false,
@@ -28,10 +31,6 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
   const cfg = getPolarConfig();
   if (cfg.missingWebhookVars.length > 0) {
-    console.error(
-      `[Polar Webhook] Missing required ${cfg.server} variable(s):`,
-      cfg.missingWebhookVars.join(', ')
-    );
     return sendJson(res, 500, {
       error: `Missing required Polar ${cfg.server} environment variable(s): ${cfg.missingWebhookVars.join(', ')}.`,
     });
@@ -58,16 +57,14 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     return sendJson(res, 403, { error: 'Invalid webhook signature' });
   }
 
-  const store = await readStore();
   const webhookId = headers['webhook-id'];
+  const eventType = event.type as string;
 
-  if (webhookId && store.processedWebhookIds.includes(webhookId)) {
+  if (webhookId && (await isWebhookProcessed(webhookId))) {
     return sendJson(res, 200, { received: true, duplicate: true });
   }
 
-  const eventType = event.type as string;
   const data = (event.data || {}) as unknown as Record<string, unknown>;
-  const now = new Date().toISOString();
   const origin = getRequestOrigin(req);
 
   if (eventType === 'order.paid') {
@@ -75,205 +72,103 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     const checkoutId = (data.checkout_id as string) || null;
     const productId = String(data.product_id || '');
     const customerId = (data.customer_id as string) || null;
-    const customerObj = data.customer as { email?: string } | undefined;
+    const customerObj = data.customer as
+      | { email?: string; external_id?: string }
+      | undefined;
+    const metadata = data.metadata as { firebase_uid?: string } | undefined;
+
     const customerEmail = String(
       customerObj?.email || data.customer_email || ''
+    )
+      .trim()
+      .toLowerCase();
+
+    const firebaseUid = String(
+      metadata?.firebase_uid ||
+        customerObj?.external_id ||
+        data.external_customer_id ||
+        ''
     ).trim();
 
-    // Enforce product matching when POLAR_PRODUCT_ID is configured
     if (cfg.productId && productId && productId !== cfg.productId) {
-      if (webhookId) store.processedWebhookIds.push(webhookId);
-      await writeStore(store);
+      await markWebhookProcessed(webhookId, eventType);
       return sendJson(res, 200, { received: true, ignored: 'product_mismatch' });
     }
 
-    if (!customerEmail) {
-      return sendJson(res, 400, { error: 'Missing customer email on paid order.' });
-    }
-
-    const existingPaid = store.orders.find(
-      (o) => o.orderId === orderId && o.status === 'paid'
-    );
-    if (existingPaid) {
-      if (webhookId) store.processedWebhookIds.push(webhookId);
-      await writeStore(store);
-      return sendJson(res, 200, { received: true, duplicate: true, orderId });
-    }
-
-    let order = store.orders.find(
-      (o) => (checkoutId && o.checkoutId === checkoutId) || o.orderId === orderId
-    );
-
-    const { licenseKey, licenseSource } = order?.licenseKey
-      ? {
-          licenseKey: order.licenseKey,
-          licenseSource: order.licenseSource,
-        }
-      : await resolvePolarLicenseKey({ customer_id: customerId });
-
-    const downloadToken = createDownloadToken(orderId, customerEmail);
-    const downloadUrl = `${origin}/api/download?token=${encodeURIComponent(downloadToken)}`;
-
-    if (order) {
-      order.orderId = orderId;
-      order.productId = productId || cfg.productId;
-      order.customerId = customerId;
-      order.email = customerEmail;
-      order.status = 'paid';
-      order.licenseKey = licenseKey;
-      order.licenseSource = licenseSource;
-      order.licenseStatus = 'active';
-      order.downloadToken = downloadToken;
-      order.paidAt = now;
-      order.auditLog.push({ event: 'order.paid', webhookId, at: now });
-    } else {
-      order = {
+    if (!firebaseUid) {
+      console.error('[Polar Webhook] order.paid missing trusted firebase_uid metadata:', {
         orderId,
-        checkoutId,
-        productId: productId || cfg.productId,
-        customerId,
-        email: customerEmail,
-        status: 'paid',
-        amount: Number(data.amount ?? 999),
-        currency: String(data.currency || 'USD').toUpperCase(),
-        licenseKey,
-        licenseSource,
-        licenseStatus: 'active',
-        downloadToken,
-        createdAt: now,
-        paidAt: now,
-        auditLog: [{ event: 'order.paid', webhookId, at: now }],
-      };
-      store.orders.push(order);
+      });
+      return sendJson(res, 400, {
+        error: 'Order is missing server-generated firebase_uid metadata.',
+      });
     }
 
-    if (webhookId) store.processedWebhookIds.push(webhookId);
-    await writeStore(store);
+    const { alreadyPaid, order } = await grantLifetimeEntitlement({
+      uid: firebaseUid,
+      email: customerEmail,
+      orderId,
+      checkoutId,
+      customerId,
+      productId: productId || cfg.productId,
+      amount: Number(data.amount ?? 999),
+      currency: String(data.currency || 'USD').toUpperCase(),
+      webhookId,
+    });
 
-    if (order.licenseKey && !order.emailSentAt) {
+    await markWebhookProcessed(webhookId, eventType);
+
+    if (!alreadyPaid && !order.emailSentAt && customerEmail) {
       try {
-        await sendLicenseEmail({
+        const downloadToken = createDownloadToken(orderId, customerEmail);
+        const downloadUrl = `${origin}/api/download?token=${encodeURIComponent(downloadToken)}`;
+        await sendAccountConfirmationEmail({
           email: customerEmail,
-          licenseKey: order.licenseKey,
           downloadUrl,
           orderId,
         });
-        order.emailSentAt = new Date().toISOString();
-        await writeStore(store);
+        await markOrderEmailSent(orderId);
       } catch (emailErr) {
-        console.error('[Email] Failed to send license email:', emailErr);
+        console.error('[Email] Failed to send confirmation email:', emailErr);
       }
     }
 
-    return sendJson(res, 200, { received: true, orderId });
+    return sendJson(res, 200, {
+      received: true,
+      orderId,
+      uid: firebaseUid,
+      duplicate: alreadyPaid,
+    });
   }
 
-  if (eventType === 'order.refunded' || eventType === 'refund.created') {
+  if (
+    eventType === 'order.refunded' ||
+    eventType === 'refund.created' ||
+    eventType === 'benefit_grant.revoked'
+  ) {
     const targetOrderId =
       eventType === 'order.refunded'
         ? String(data.id || '')
         : String(data.order_id || '');
-    const refundId = eventType === 'refund.created' ? String(data.id || '') : null;
 
-    const order = store.orders.find((o) => o.orderId === targetOrderId);
-    if (order) {
-      order.status = 'refunded';
-      order.licenseStatus = 'revoked';
-      order.downloadToken = null;
-      order.refundedAt = now;
-      order.auditLog.push({
-        event: eventType,
-        refundId,
-        webhookId,
-        reason: String(data.reason || 'polar_refund_webhook'),
-        at: now,
-      });
-    }
+    const revokedUid = targetOrderId
+      ? await revokeEntitlementByOrder({
+          orderId: targetOrderId,
+          eventType,
+          webhookId,
+          reason: String(data.reason || eventType),
+        })
+      : null;
 
-    if (webhookId) store.processedWebhookIds.push(webhookId);
-    await writeStore(store);
+    await markWebhookProcessed(webhookId, eventType);
 
-    return sendJson(res, 200, { received: true, refundedOrderId: targetOrderId });
+    return sendJson(res, 200, {
+      received: true,
+      revokedOrderId: targetOrderId || null,
+      uid: revokedUid,
+    });
   }
 
-  if (eventType === 'benefit_grant.created' || eventType === 'benefit_grant.updated') {
-    const orderId = (data.order_id as string) || null;
-    const customerId = (data.customer_id as string) || null;
-    const benefitId = (data.benefit_id as string) || null;
-    const properties = data.properties as
-      | { license_key_id?: string; display_key?: string }
-      | undefined;
-
-    const order = store.orders.find(
-      (o) =>
-        (orderId && o.orderId === orderId) ||
-        (customerId && o.customerId === customerId && o.status === 'paid')
-    );
-
-    if (order && order.status === 'paid') {
-      const resolved = await resolvePolarLicenseKey({
-        customer_id: customerId,
-        benefit_id: benefitId,
-        properties: properties || null,
-      });
-      if (resolved.licenseKey) {
-        order.licenseKey = resolved.licenseKey;
-        order.licenseSource = resolved.licenseSource;
-      }
-      order.auditLog.push({ event: eventType, webhookId, at: now });
-
-      if (order.licenseKey && order.email && !order.emailSentAt && order.downloadToken && order.orderId) {
-        try {
-          const dlUrl = `${origin}/api/download?token=${encodeURIComponent(order.downloadToken)}`;
-          await sendLicenseEmail({
-            email: order.email,
-            licenseKey: order.licenseKey,
-            downloadUrl: dlUrl,
-            orderId: order.orderId,
-          });
-          order.emailSentAt = new Date().toISOString();
-        } catch (emailErr) {
-          console.error('[Email] Failed to send license email on benefit_grant:', emailErr);
-        }
-      }
-    }
-
-    if (webhookId) store.processedWebhookIds.push(webhookId);
-    await writeStore(store);
-
-    return sendJson(res, 200, { received: true, eventType });
-  }
-
-  if (eventType === 'benefit_grant.revoked') {
-    const orderId = (data.order_id as string) || null;
-    const customerId = (data.customer_id as string) || null;
-
-    const order = store.orders.find(
-      (o) =>
-        (orderId && o.orderId === orderId) ||
-        (customerId && o.customerId === customerId)
-    );
-
-    if (order) {
-      order.licenseStatus = 'revoked';
-      order.downloadToken = null;
-      order.auditLog.push({
-        event: 'benefit_grant.revoked',
-        webhookId,
-        at: now,
-      });
-    }
-
-    if (webhookId) store.processedWebhookIds.push(webhookId);
-    await writeStore(store);
-
-    return sendJson(res, 200, { received: true, revokedOrderId: order?.orderId || null });
-  }
-
-  if (webhookId) {
-    store.processedWebhookIds.push(webhookId);
-    await writeStore(store);
-  }
-
+  await markWebhookProcessed(webhookId, eventType);
   return sendJson(res, 202, { received: true, ignored: eventType });
 }

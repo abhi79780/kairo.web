@@ -4,6 +4,7 @@ import { ArrowLeft } from 'lucide-react';
 import { KairoAppIcon, WindowsLogo } from './KairoBrand';
 import { SiteFooter } from './SiteFooter';
 import { SITE_CONFIG } from '../config/site';
+import { useAuth } from '../context/AuthContext';
 
 interface LegalLayoutProps {
   title: string;
@@ -20,6 +21,7 @@ export const LegalLayout: React.FC<LegalLayoutProps> = ({
   children,
   onBuyClick,
 }) => {
+  const { user } = useAuth();
   return (
     <div className="min-h-screen flex flex-col bg-white text-[#0B1221]">
       <header className="sticky top-0 z-40 bg-white/85 backdrop-blur-md border-b border-slate-200/70">
@@ -46,6 +48,9 @@ export const LegalLayout: React.FC<LegalLayoutProps> = ({
             </a>
             <Link to="/download" className="hover:text-[#0B1221] transition">
               Download
+            </Link>
+            <Link to={user ? '/dashboard' : '/login'} className="hover:text-[#0B1221] transition">
+              {user ? 'Account' : 'Sign In'}
             </Link>
           </nav>
 

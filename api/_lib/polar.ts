@@ -364,20 +364,18 @@ export async function resolvePolarLicenseKey(orderData: {
   return { licenseKey: null };
 }
 
-export async function sendLicenseEmail({
+export async function sendAccountConfirmationEmail({
   email,
-  licenseKey,
   downloadUrl,
   orderId,
 }: {
   email: string;
-  licenseKey: string;
   downloadUrl: string;
   orderId: string;
 }) {
   const { installerFilename } = getPolarConfig();
   const from = process.env.EMAIL_FROM || 'Kairo AI <team.kairo.app@gmail.com>';
-  const subject = 'Your Kairo Lifetime License & Windows Download';
+  const subject = 'Your Kairo Lifetime Purchase & Windows Download';
 
   const transporter =
     process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS
@@ -396,38 +394,32 @@ export async function sendLicenseEmail({
     'Thank you for purchasing Kairo for Windows!',
     '',
     `Order ID: ${orderId}`,
-    `Customer Email: ${email}`,
-    'Product: Kairo Lifetime License ($9.99 USD one-time)',
-    '',
-    `License Key: ${licenseKey}`,
+    `Account Email: ${email}`,
+    'Plan: Kairo Lifetime Access ($9.99 USD one-time)',
     '',
     `Download Kairo for Windows (${installerFilename}):`,
     downloadUrl,
     '',
-    'Activation Instructions:',
-    `1. Run ${installerFilename} on Windows 10 or Windows 11 (64-bit).`,
-    '2. Open Kairo from your Desktop or Start Menu.',
-    '3. Enter your License Key when prompted to activate Lifetime Access.',
+    'How to Unlock Kairo:',
+    `1. Download and run ${installerFilename} on Windows 10 or Windows 11 (64-bit).`,
+    '2. Open Kairo and sign in with your Kairo account email and password.',
+    '3. Your Lifetime Access entitlement unlocks automatically—no manual license key required.',
   ].join('\n');
 
   const html = `
     <div style="font-family:Inter,Segoe UI,Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#0B1221;">
       <h2 style="margin:0 0 8px;color:#0B1221;">Thank you for purchasing Kairo!</h2>
-      <p style="margin:0 0 16px;color:#475569;">Your <strong>Kairo Lifetime License ($9.99 USD)</strong> is ready.</p>
-      <div style="background:#F8FAFF;border:1px solid #CBD5E1;border-radius:12px;padding:16px;margin-bottom:16px;">
-        <div style="font-size:12px;color:#64748B;text-transform:uppercase;font-weight:700;">Your License Key</div>
-        <div style="font-family:monospace;font-size:18px;font-weight:700;color:#1E6BFF;margin-top:4px;">${licenseKey}</div>
-      </div>
+      <p style="margin:0 0 16px;color:#475569;"><strong>Kairo Lifetime Access ($9.99 USD)</strong> is now linked to your account (<strong>${email}</strong>).</p>
       <p style="margin:0 0 16px;">
         <a href="${downloadUrl}" style="display:inline-block;background:#1E6BFF;color:#FFFFFF;text-decoration:none;font-weight:600;padding:12px 20px;border-radius:10px;">
           Download for Windows (${installerFilename})
         </a>
       </p>
-      <h3 style="font-size:14px;margin:16px 0 6px;">Activation Instructions</h3>
+      <h3 style="font-size:14px;margin:16px 0 6px;">How to Unlock Kairo</h3>
       <ol style="margin:0;padding-left:18px;color:#475569;font-size:13px;line-height:1.6;">
         <li>Run <strong>${installerFilename}</strong> on Windows 10 or Windows 11 (64-bit).</li>
-        <li>Launch Kairo from your Desktop or Start Menu.</li>
-        <li>Enter your License Key above to activate Lifetime Access.</li>
+        <li>Open Kairo and sign in with your Kairo account email and password.</li>
+        <li>Your Lifetime Access unlocks automatically—no manual license key needed.</li>
       </ol>
     </div>
   `;

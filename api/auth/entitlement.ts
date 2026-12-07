@@ -1,0 +1,58 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import {
+  createDownloadToken,
+  getPolarConfig,
+  readJsonBody,
+  sendJson,
+} from '../_lib/polar.js';
+import {
+  sendUnauthorized,
+  verifyFirebaseRequest,
+} from '../_lib/firebaseAdmin.js';
+import { getUserEntitlement } from '../_lib/entitlements.js';
+
+export default async function handler(req: IncomingMessage, res: ServerResponse) {
+  if (req.method !== 'POST' && req.method !== 'GET') {
+    res.setHeader('Allow', 'POST, GET');
+    return sendJson(res, 405, { authenticated: false, error: 'Method not allowed' });
+  }
+
+  let bodyToken = '';
+  if (req.method === 'POST') {
+    try {
+      const body = await readJsonBody<{ idToken?: string }>(req);
+      bodyToken = String(body.idToken || '');
+    } catch {
+      return sendJson(res, 400, { authenticated: false, error: 'Invalid JSON body.' });
+    }
+  }
+
+  const user = await verifyFirebaseRequest(req, bodyToken);
+  if (!user) {
+    return sendUnauthorized(res, 'Invalid or missing Firebase ID token.');
+  }
+
+  const cfg = getPolarConfig();
+  const record = await getUserEntitlement(user.uid, user.email);
+  const hasLifetimeAccess = record.entitlement === 'active';
+
+  const downloadUrl = hasLifetimeAccess
+    ? `/api/download?token=${encodeURIComponent(
+        createDownloadToken(record.polarOrderId || `ord_${user.uid}`, user.email)
+      )}`
+    : null;
+
+  return sendJson(res, 200, {
+    authenticated: true,
+    uid: user.uid,
+    email: record.email || user.email,
+    entitlement: record.entitlement,
+    hasLifetimeAccess,
+    plan: record.plan,
+    purchasedAt: record.purchasedAt,
+    revokedAt: record.revokedAt,
+    devices: record.devices || [],
+    installerFilename: cfg.installerFilename,
+    downloadUrl,
+  });
+}

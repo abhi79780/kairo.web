@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { CheckCircle2, Clock, Mail, AlertCircle } from 'lucide-react';
+import { CheckCircle2, Clock, Mail, AlertCircle, UserCheck } from 'lucide-react';
 import { LegalLayout } from '../components/LegalLayout';
 import { KairoAppIcon, KairoMascot, WindowsLogo } from '../components/KairoBrand';
 import { SITE_CONFIG } from '../config/site';
+import { useAuth } from '../context/AuthContext';
 
 interface OrderStatusResponse {
   status: 'pending' | 'paid' | 'refunded';
-  licenseStatus?: string;
+  entitlement?: string;
   email?: string;
   orderId?: string;
   installerFilename?: string;
@@ -16,6 +17,7 @@ interface OrderStatusResponse {
 }
 
 export const PurchaseSuccessPage: React.FC = () => {
+  const { user, loading: authLoading, getIdToken } = useAuth();
   const [searchParams] = useSearchParams();
   const checkoutId =
     searchParams.get('checkout_id') ||
@@ -27,7 +29,8 @@ export const PurchaseSuccessPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!checkoutId) {
+    if (authLoading) return;
+    if (!user) {
       setPolling(false);
       return;
     }
@@ -38,8 +41,13 @@ export const PurchaseSuccessPage: React.FC = () => {
       for (let attempt = 0; attempt < 20; attempt++) {
         if (cancelled) return;
         try {
+          const token = await getIdToken();
+          if (!token) break;
           const res = await fetch(
-            `/api/polar/order-status?checkout_id=${encodeURIComponent(checkoutId)}`
+            `/api/polar/order-status?checkout_id=${encodeURIComponent(checkoutId)}`,
+            {
+              headers: { Authorization: `Bearer ${token}` },
+            }
           );
           if (res.ok) {
             const data: OrderStatusResponse = await res.json();
@@ -50,9 +58,7 @@ export const PurchaseSuccessPage: React.FC = () => {
               return;
             }
           } else if (res.status === 404) {
-            setError('Order reference not found. Please check your confirmation email.');
-            setPolling(false);
-            return;
+            setError('Order not found yet. Please check your Account Dashboard.');
           }
         } catch {
           // retry briefly
@@ -68,7 +74,7 @@ export const PurchaseSuccessPage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [checkoutId]);
+  }, [authLoading, user, checkoutId, getIdToken]);
 
   return (
     <LegalLayout
@@ -81,7 +87,27 @@ export const PurchaseSuccessPage: React.FC = () => {
           <KairoMascot size={62} />
         </div>
 
-        {order?.status === 'refunded' ? (
+        {!authLoading && !user ? (
+          <div className="max-w-lg mx-auto">
+            <h2 className="text-2xl font-extrabold text-[#0B1221]">
+              Sign in to view your purchase status
+            </h2>
+            <p className="mt-2 text-sm text-slate-600">
+              Sign in with your Kairo account to verify your payment entitlement and
+              download {SITE_CONFIG.installerFilename}.
+            </p>
+            <div className="mt-5">
+              <Link
+                to={`/login?next=${encodeURIComponent(
+                  `/purchase-success${checkoutId ? `?checkout_id=${checkoutId}` : ''}`
+                )}`}
+                className="inline-flex items-center justify-center rounded-xl bg-[#1E6BFF] hover:bg-[#1557D6] text-white font-semibold py-3 px-6 text-sm shadow-sm transition"
+              >
+                Sign In to Continue
+              </Link>
+            </div>
+          </div>
+        ) : order?.status === 'refunded' ? (
           <div className="max-w-lg mx-auto">
             <div className="inline-flex items-center gap-1.5 rounded-full bg-rose-100 px-3 py-1 text-xs font-bold text-rose-800 mb-3">
               <AlertCircle className="h-3.5 w-3.5" />
@@ -91,36 +117,37 @@ export const PurchaseSuccessPage: React.FC = () => {
               This order has been refunded
             </h2>
             <p className="mt-2 text-sm text-slate-600">
-              The license associated with this order has been revoked. If you believe this
-              is an error, please contact{' '}
+              The lifetime entitlement associated with this order has been revoked.
+              Contact{' '}
               <a
                 href={`mailto:${SITE_CONFIG.supportEmail}`}
                 className="text-[#1E6BFF] font-semibold hover:underline"
               >
                 {SITE_CONFIG.supportEmail}
-              </a>
-              .
+              </a>{' '}
+              for assistance.
             </p>
           </div>
         ) : order?.status === 'paid' ? (
           <div className="max-w-lg mx-auto">
             <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800 mb-3">
               <CheckCircle2 className="h-3.5 w-3.5" />
-              Payment Verified • Lifetime Access
+              Payment Verified • Lifetime Access Active
             </div>
             <h2 className="text-2xl sm:text-3xl font-extrabold text-[#0B1221]">
               Your {SITE_CONFIG.brandName} purchase is confirmed!
             </h2>
             <p className="mt-2.5 text-sm text-slate-600 leading-relaxed">
-              Your order is complete and your license key has been sent to{' '}
+              Kairo Lifetime is now linked to your account (
               <strong className="text-[#0B1221]">
-                {order.email || 'your registered email address'}
+                {order.email || user?.email}
               </strong>
-              . Please check your inbox (and spam folder) for your license key and receipt.
+              ). No manual license key is required—simply sign in inside the Kairo
+              Windows app.
             </p>
 
-            {order.downloadUrl && (
-              <div className="mt-6">
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+              {order.downloadUrl && (
                 <a
                   href={order.downloadUrl}
                   download={order.installerFilename || SITE_CONFIG.installerFilename}
@@ -130,22 +157,28 @@ export const PurchaseSuccessPage: React.FC = () => {
                   Download for Windows (
                   {order.installerFilename || SITE_CONFIG.installerFilename})
                 </a>
-              </div>
-            )}
+              )}
+              <Link
+                to="/dashboard"
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-[#0B1221] font-semibold py-3.5 px-5 text-sm transition"
+              >
+                Open Account Dashboard
+              </Link>
+            </div>
           </div>
         ) : (
           <div className="max-w-lg mx-auto">
             <div className="inline-flex items-center gap-1.5 rounded-full bg-[#EAF2FF] px-3 py-1 text-xs font-bold text-[#1E6BFF] mb-3">
               <Clock className="h-3.5 w-3.5" />
-              {polling ? 'Confirming Payment Webhook...' : 'Order Processing'}
+              {polling ? 'Confirming Polar Payment...' : 'Order Processing'}
             </div>
             <h2 className="text-2xl font-extrabold text-[#0B1221]">
               Your order is being processed
             </h2>
             <p className="mt-2.5 text-sm text-slate-600 leading-relaxed">
-              We are waiting for Polar.sh to finalize payment verification. Once
-              verified, your license key and Windows installer link will be sent directly
-              to your registered email address.
+              We are confirming your Polar payment and linking Kairo Lifetime to your
+              account. Once confirmed, you can download Kairo and sign in directly on
+              Windows.
             </p>
             {error && (
               <p className="mt-3 text-xs text-rose-600 font-medium">{error}</p>
@@ -153,42 +186,41 @@ export const PurchaseSuccessPage: React.FC = () => {
           </div>
         )}
 
-        {/* Email & Activation Instructions */}
         <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 gap-4 text-left max-w-2xl mx-auto">
           <div className="rounded-2xl bg-[#F8FAFF] border border-slate-200/80 p-4">
             <div className="flex items-center gap-2 text-xs font-bold text-[#0B1221] mb-1.5">
-              <Mail className="h-4 w-4 text-[#1E6BFF]" />
-              Check Your Registered Email
+              <UserCheck className="h-4 w-4 text-[#1E6BFF]" />
+              Automatic Account Unlock
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Your unique license key is delivered exclusively by email after Polar
-              webhook confirmation—never from URL parameters.
+              No manual license key needed. Install {SITE_CONFIG.installerFilename} and
+              sign in with your Kairo account email and password.
             </p>
           </div>
 
           <div className="rounded-2xl bg-[#F8FAFF] border border-slate-200/80 p-4">
             <div className="flex items-center gap-2 text-xs font-bold text-[#0B1221] mb-1.5">
-              <WindowsLogo size={13} className="text-[#1E6BFF]" />
-              License Activation Steps
+              <Mail className="h-4 w-4 text-[#1E6BFF]" />
+              Receipt &amp; Confirmation
             </div>
-            <ol className="text-xs text-slate-600 list-decimal list-inside space-y-0.5">
-              <li>Run {SITE_CONFIG.installerFilename} on Windows 10/11.</li>
-              <li>Open Kairo and paste your emailed license key.</li>
-            </ol>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              A purchase confirmation email with your Windows installer link is sent to
+              your account email address.
+            </p>
           </div>
         </div>
 
         <div className="mt-6 pt-5 border-t border-slate-100 flex flex-wrap items-center justify-center gap-4 text-xs text-slate-500">
-          <Link to="/download" className="text-[#1E6BFF] font-semibold hover:underline">
-            Windows Download &amp; System Requirements
+          <Link to="/dashboard" className="text-[#1E6BFF] font-semibold hover:underline">
+            Account Dashboard
+          </Link>
+          <span>•</span>
+          <Link to="/download" className="hover:text-[#0B1221]">
+            Windows Download
           </Link>
           <span>•</span>
           <Link to="/refund-policy" className="hover:text-[#0B1221]">
             Refund Policy
-          </Link>
-          <span>•</span>
-          <Link to="/license-agreement" className="hover:text-[#0B1221]">
-            Software License Agreement
           </Link>
           <span>•</span>
           <Link to="/contact" className="hover:text-[#0B1221]">

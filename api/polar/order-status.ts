@@ -3,10 +3,16 @@ import {
   createDownloadToken,
   getPolarClient,
   getPolarConfig,
-  readStore,
   sendJson,
-  writeStore,
 } from '../_lib/polar.js';
+import {
+  sendUnauthorized,
+  verifyFirebaseRequest,
+} from '../_lib/firebaseAdmin.js';
+import {
+  getUserEntitlement,
+  grantLifetimeEntitlement,
+} from '../_lib/entitlements.js';
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
   if (req.method !== 'GET') {
@@ -14,20 +20,19 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     return sendJson(res, 405, { error: 'Method not allowed' });
   }
 
+  const user = await verifyFirebaseRequest(req);
+  if (!user) {
+    return sendUnauthorized(res);
+  }
+
   const url = new URL(req.url || '/', 'https://localhost');
   const checkoutId = String(url.searchParams.get('checkout_id') || '').trim();
 
-  if (!checkoutId) {
-    return sendJson(res, 400, { error: 'checkout_id is required.' });
-  }
-
   const cfg = getPolarConfig();
-  const store = await readStore();
-  let order = store.orders.find((o) => o.checkoutId === checkoutId);
+  let entitlement = await getUserEntitlement(user.uid, user.email);
 
-  // If running on serverless without KV and webhook hit a different instance,
-  // verify checkout status directly via Polar's server-side API (never trusting URL params).
-  if (!order || order.status === 'pending') {
+  // If webhook hasn't arrived yet and checkout_id is provided, verify directly with Polar API
+  if (entitlement.entitlement === 'none' && checkoutId) {
     const polar = getPolarClient();
     if (polar) {
       try {
@@ -36,38 +41,26 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
           status?: string;
           customer_email?: string;
           customer_id?: string;
+          external_customer_id?: string;
           product_id?: string;
+          metadata?: { firebase_uid?: string };
         };
 
-        if (checkout?.status === 'succeeded' && checkout.customer_email) {
-          const orderId = order?.orderId || `ord_chk_${checkoutId}`;
-          const downloadToken = createDownloadToken(orderId, checkout.customer_email);
-          if (order) {
-            order.orderId = orderId;
-            order.email = checkout.customer_email;
-            order.status = 'paid';
-            order.licenseStatus = 'active';
-            order.downloadToken = downloadToken;
-          } else {
-            order = {
-              orderId,
-              checkoutId,
-              productId: checkout.product_id || cfg.productId,
-              customerId: checkout.customer_id || null,
-              email: checkout.customer_email,
-              status: 'paid',
-              amount: 999,
-              currency: 'USD',
-              licenseKey: null,
-              licenseStatus: 'active',
-              downloadToken,
-              createdAt: new Date().toISOString(),
-              paidAt: new Date().toISOString(),
-              auditLog: [{ event: 'checkout.verified_api', at: new Date().toISOString() }],
-            };
-            store.orders.push(order);
-          }
-          await writeStore(store);
+        const checkoutUid =
+          checkout?.metadata?.firebase_uid || checkout?.external_customer_id;
+
+        if (checkout?.status === 'succeeded' && checkoutUid === user.uid) {
+          await grantLifetimeEntitlement({
+            uid: user.uid,
+            email: user.email || checkout.customer_email || '',
+            orderId: `ord_chk_${checkoutId}`,
+            checkoutId,
+            customerId: checkout.customer_id || null,
+            productId: checkout.product_id || cfg.productId,
+            amount: 999,
+            currency: 'USD',
+          });
+          entitlement = await getUserEntitlement(user.uid, user.email);
         }
       } catch {
         // leave pending if Polar lookup fails
@@ -75,33 +68,35 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     }
   }
 
-  if (!order) {
-    return sendJson(res, 404, { error: 'Order session not found.' });
-  }
-
-  if (order.status === 'refunded' || order.licenseStatus === 'revoked') {
+  if (entitlement.entitlement === 'revoked') {
     return sendJson(res, 200, {
       status: 'refunded',
-      licenseStatus: 'revoked',
-      email: order.email,
-      orderId: order.orderId,
+      entitlement: 'revoked',
+      email: entitlement.email,
+      orderId: entitlement.polarOrderId,
     });
   }
 
-  if (order.status !== 'paid' || !order.downloadToken) {
+  if (entitlement.entitlement !== 'active') {
     return sendJson(res, 200, {
       status: 'pending',
-      email: order.email,
-      message: 'Waiting for Polar.sh webhook confirmation...',
+      entitlement: 'none',
+      email: entitlement.email,
+      message: 'Waiting for Polar.sh payment confirmation...',
     });
   }
+
+  const downloadToken = createDownloadToken(
+    entitlement.polarOrderId || `ord_${user.uid}`,
+    entitlement.email
+  );
 
   return sendJson(res, 200, {
     status: 'paid',
-    licenseStatus: order.licenseStatus,
-    email: order.email,
-    orderId: order.orderId,
+    entitlement: 'active',
+    email: entitlement.email,
+    orderId: entitlement.polarOrderId,
     installerFilename: cfg.installerFilename,
-    downloadUrl: `/api/download?token=${encodeURIComponent(order.downloadToken)}`,
+    downloadUrl: `/api/download?token=${encodeURIComponent(downloadToken)}`,
   });
 }

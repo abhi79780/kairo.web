@@ -86,6 +86,9 @@ export const SiteFooter: React.FC = () => {
               <a href="/#demo" className="block hover:text-[#1E6BFF] transition">
                 About Kairo
               </a>
+              <Link to="/dashboard" className="block hover:text-[#1E6BFF] transition">
+                Account Dashboard
+              </Link>
               <Link to="/contact" className="block hover:text-[#1E6BFF] transition">
                 Contact
               </Link>

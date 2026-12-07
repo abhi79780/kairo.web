@@ -3,10 +3,11 @@ import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   getPolarConfig,
-  readStore,
   sendJson,
   verifyDownloadToken,
 } from './_lib/polar.js';
+import { getAdminDb } from './_lib/firebaseAdmin.js';
+import type { PolarOrderAuditRecord } from './_lib/entitlements.js';
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
   if (req.method !== 'GET') {
@@ -25,41 +26,23 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     });
   }
 
-  const store = await readStore();
-  const revokedMatch = store.orders.find(
-    (o) =>
-      o.orderId === payload.oid &&
-      (o.status === 'refunded' || o.licenseStatus === 'revoked')
-  );
-  if (revokedMatch) {
-    return sendJson(res, 403, {
-      error: 'Unauthorized: This order has been refunded or revoked.',
-    });
-  }
-
-  const hasSharedKv = Boolean(
-    (process.env.KV_REST_API_URL && process.env.KV_REST_API_TOKEN) ||
-      (process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN)
-  );
-  if (hasSharedKv) {
-    const activeOrder = store.orders.find(
-      (o) =>
-        o.orderId === payload.oid &&
-        o.email === payload.email &&
-        o.status === 'paid' &&
-        o.licenseStatus === 'active'
-    );
-    if (!activeOrder) {
-      return sendJson(res, 403, {
-        error: 'Unauthorized: Active verified order not found.',
-      });
+  // When Firestore is configured, verify order has not been refunded or revoked
+  const db = getAdminDb();
+  if (db) {
+    const orderSnap = await db.collection('polar_orders').doc(payload.oid).get();
+    if (orderSnap.exists) {
+      const order = orderSnap.data() as PolarOrderAuditRecord;
+      if (order.status === 'refunded') {
+        return sendJson(res, 403, {
+          error: 'Unauthorized: This order has been refunded or revoked.',
+        });
+      }
     }
   }
 
   const cfg = getPolarConfig();
   const filename = cfg.installerFilename || 'KairoSetup-1.00.exe';
 
-  // Persistent external object storage / CDN (required on Vercel for ~3.4 GB standalone EXE)
   if (cfg.installerStorageUrl) {
     res.statusCode = 302;
     res.setHeader('Location', cfg.installerStorageUrl);
@@ -68,7 +51,6 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     return;
   }
 
-  // Local server fallback when running Express / local Node server
   const localInstaller = path.join(process.cwd(), 'server', 'releases', filename);
   if (!fs.existsSync(localInstaller)) {
     return sendJson(res, 503, {

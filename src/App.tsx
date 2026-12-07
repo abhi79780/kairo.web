@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Link, useLocation } from 'react-router-dom';
 import { MotionConfig } from 'framer-motion';
 import { X, Menu } from 'lucide-react';
 import { KairoAppIcon, KairoMascot, WindowsLogo } from './components/KairoBrand';
@@ -19,6 +19,9 @@ import { LicenseAgreementPage } from './pages/LicenseAgreementPage';
 import { ContactPage } from './pages/ContactPage';
 import { PurchaseSuccessPage } from './pages/PurchaseSuccessPage';
 import { DownloadPage } from './pages/DownloadPage';
+import { AuthPage } from './pages/AuthPage';
+import { DashboardPage } from './pages/DashboardPage';
+import { AuthProvider, useAuth } from './context/AuthContext';
 
 function ScrollToTop() {
   const { pathname, hash } = useLocation();
@@ -39,6 +42,7 @@ function ScrollToTop() {
 
 function HomePage({ onOpenCheckout }: { onOpenCheckout: () => void }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const { user } = useAuth();
 
   const openCheckout = () => {
     setMobileMenuOpen(false);
@@ -76,6 +80,13 @@ function HomePage({ onOpenCheckout }: { onOpenCheckout: () => void }) {
           </nav>
 
           <div className="flex items-center gap-3">
+            <Link
+              to={user ? '/dashboard' : '/login'}
+              className="hidden sm:inline-flex items-center rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#0B1221] transition"
+            >
+              {user ? 'Account' : 'Sign In'}
+            </Link>
+
             <button
               type="button"
               onClick={openCheckout}
@@ -114,6 +125,13 @@ function HomePage({ onOpenCheckout }: { onOpenCheckout: () => void }) {
             <a href="#faq" onClick={() => setMobileMenuOpen(false)} className="block py-1">
               FAQ
             </a>
+            <Link
+              to={user ? '/dashboard' : '/login'}
+              onClick={() => setMobileMenuOpen(false)}
+              className="block py-1 text-[#1E6BFF] font-semibold"
+            >
+              {user ? 'Account Dashboard' : 'Sign In / Register'}
+            </Link>
             <button
               type="button"
               onClick={openCheckout}
@@ -177,35 +195,44 @@ export function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <BrowserRouter>
-        <ScrollToTop />
-        <Routes>
-          <Route
-            path="/"
-            element={<HomePage onOpenCheckout={() => setCheckoutOpen(true)} />}
-          />
-          <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
-          <Route path="/terms" element={<TermsPage />} />
-          <Route path="/refund-policy" element={<RefundPolicyPage />} />
-          <Route path="/license-agreement" element={<LicenseAgreementPage />} />
-          <Route path="/contact" element={<ContactPage />} />
-          <Route path="/purchase-success" element={<PurchaseSuccessPage />} />
-          <Route
-            path="/download"
-            element={<DownloadPage onBuyClick={() => setCheckoutOpen(true)} />}
-          />
-          <Route
-            path="*"
-            element={<HomePage onOpenCheckout={() => setCheckoutOpen(true)} />}
-          />
-        </Routes>
+      <AuthProvider>
+        <BrowserRouter>
+          <ScrollToTop />
+          <Routes>
+            <Route
+              path="/"
+              element={<HomePage onOpenCheckout={() => setCheckoutOpen(true)} />}
+            />
+            <Route path="/login" element={<AuthPage initialMode="login" />} />
+            <Route path="/register" element={<AuthPage initialMode="register" />} />
+            <Route path="/forgot-password" element={<AuthPage initialMode="forgot" />} />
+            <Route
+              path="/dashboard"
+              element={<DashboardPage onBuyClick={() => setCheckoutOpen(true)} />}
+            />
+            <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
+            <Route path="/terms" element={<TermsPage />} />
+            <Route path="/refund-policy" element={<RefundPolicyPage />} />
+            <Route path="/license-agreement" element={<LicenseAgreementPage />} />
+            <Route path="/contact" element={<ContactPage />} />
+            <Route path="/purchase-success" element={<PurchaseSuccessPage />} />
+            <Route
+              path="/download"
+              element={<DownloadPage onBuyClick={() => setCheckoutOpen(true)} />}
+            />
+            <Route
+              path="*"
+              element={<HomePage onOpenCheckout={() => setCheckoutOpen(true)} />}
+            />
+          </Routes>
 
-        {/* Polar.sh Guest Checkout Modal */}
-        <CheckoutModal
-          open={checkoutOpen}
-          onClose={() => setCheckoutOpen(false)}
-        />
-      </BrowserRouter>
+          {/* Authenticated Polar.sh Checkout Modal */}
+          <CheckoutModal
+            open={checkoutOpen}
+            onClose={() => setCheckoutOpen(false)}
+          />
+        </BrowserRouter>
+      </AuthProvider>
     </MotionConfig>
   );
 }

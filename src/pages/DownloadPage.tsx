@@ -81,13 +81,22 @@ export const DownloadPage: React.FC<DownloadPageProps> = ({ onBuyClick }) => {
 
         <div className="rounded-2xl bg-white border border-slate-200/80 p-6">
           <h3 className="text-base font-bold text-[#0B1221] mb-3">
-            License Activation Instructions
+            Account Activation Instructions
           </h3>
           <ol className="list-decimal list-inside space-y-2 text-sm text-slate-600">
-            <li>Open the confirmation email sent after Polar.sh checkout.</li>
-            <li>Copy your unique license key.</li>
-            <li>Open {SITE_CONFIG.brandName} on your Windows PC and paste the key.</li>
-            <li>Your Lifetime Access license activates immediately.</li>
+            <li>Open {SITE_CONFIG.brandName} on your Windows PC after installation.</li>
+            <li>Sign in with the Kairo account email and password you used to purchase.</li>
+            <li>
+              Your Lifetime Access entitlement is verified automatically—no manual
+              license key required.
+            </li>
+            <li>
+              Manage linked Windows PCs anytime from your{' '}
+              <Link to="/dashboard" className="text-[#1E6BFF] font-medium hover:underline">
+                Account Dashboard
+              </Link>
+              .
+            </li>
           </ol>
         </div>
       </div>
