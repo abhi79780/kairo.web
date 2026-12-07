@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   CheckCircle2,
   Laptop,
@@ -13,86 +13,80 @@ import { LegalLayout } from '../components/LegalLayout';
 import { KairoAppIcon, WindowsLogo } from '../components/KairoBrand';
 import { useAuth } from '../context/AuthContext';
 import { SITE_CONFIG } from '../config/site';
-
-interface RegisteredDevice {
-  deviceId: string;
-  deviceName: string;
-  platform: string;
-  registeredAt: string;
-  lastSeenAt: string;
-}
-
-interface EntitlementResponse {
-  authenticated: boolean;
-  uid: string;
-  email: string;
-  entitlement: 'none' | 'active' | 'revoked';
-  hasLifetimeAccess: boolean;
-  plan: string | null;
-  purchasedAt: string | null;
-  revokedAt: string | null;
-  devices: RegisteredDevice[];
-  installerFilename: string;
-  downloadUrl: string | null;
-}
+import {
+  triggerInstallerDownload,
+  type EntitlementData,
+} from '../lib/entitlement';
 
 interface DashboardPageProps {
   onBuyClick: () => void;
 }
 
 export const DashboardPage: React.FC<DashboardPageProps> = ({ onBuyClick }) => {
-  const { user, loading: authLoading, logout, getIdToken } = useAuth();
+  const {
+    user,
+    loading: authLoading,
+    entitlement: data,
+    entitlementLoading: loading,
+    entitlementError: error,
+    refreshEntitlement,
+    setEntitlementData,
+    logout,
+    getIdToken,
+  } = useAuth();
   const navigate = useNavigate();
-
-  const [data, setData] = useState<EntitlementResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [searchParams] = useSearchParams();
+  const intentHandledRef = useRef<boolean>(false);
   const [deactivatingId, setDeactivatingId] = useState<string | null>(null);
 
   const loadEntitlement = useCallback(async () => {
-    const token = await getIdToken();
-    if (!token) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await fetch('/api/auth/entitlement', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({}),
-      });
-      const rawText = await res.text();
-      const contentType = res.headers.get('content-type') || '';
-      let json: EntitlementResponse & { error?: string };
-      if (contentType.includes('application/json') || rawText.trim().startsWith('{')) {
-        json = JSON.parse(rawText);
-      } else {
-        throw new Error(
-          `Server error (HTTP ${res.status}): ${rawText.slice(0, 140) || 'Unable to load entitlement.'}`
-        );
-      }
-      if (!res.ok) {
-        throw new Error(json.error || 'Unable to load account entitlement.');
-      }
-      setData(json);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load dashboard.');
-    } finally {
-      setLoading(false);
-    }
-  }, [getIdToken]);
+    await refreshEntitlement(true);
+  }, [refreshEntitlement]);
 
   useEffect(() => {
     if (!authLoading && !user) {
-      navigate('/login?next=/dashboard', { replace: true });
+      const nextTarget = searchParams.get('intent')
+        ? `/dashboard?intent=${encodeURIComponent(searchParams.get('intent')!)}`
+        : '/dashboard';
+      navigate(`/login?next=${encodeURIComponent(nextTarget)}`, {
+        replace: true,
+      });
       return;
     }
-    if (user) {
-      loadEntitlement();
+    if (user && !data && !loading && !error) {
+      void refreshEntitlement(false);
     }
-  }, [authLoading, user, navigate, loadEntitlement]);
+  }, [authLoading, user, data, loading, error, navigate, searchParams, refreshEntitlement]);
+
+  useEffect(() => {
+    if (
+      searchParams.get('intent') !== 'download' ||
+      intentHandledRef.current ||
+      loading ||
+      !user
+    ) {
+      return;
+    }
+
+    if (error) {
+      intentHandledRef.current = true;
+      navigate('/dashboard', { replace: true });
+      return;
+    }
+
+    if (!data) return;
+
+    intentHandledRef.current = true;
+    if (data.entitlement === 'active' && data.hasLifetimeAccess && data.downloadUrl) {
+      triggerInstallerDownload(
+        data.downloadUrl,
+        data.installerFilename || SITE_CONFIG.installerFilename
+      );
+    } else if (data.entitlement === 'none') {
+      onBuyClick();
+    }
+    navigate('/dashboard', { replace: true });
+  }, [searchParams, loading, user, error, data, navigate, onBuyClick]);
 
   const handleDeactivateDevice = async (deviceId: string) => {
     const token = await getIdToken();
@@ -109,7 +103,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onBuyClick }) => {
       });
       const json = await res.json();
       if (res.ok && data) {
-        setData({ ...data, devices: json.devices || [] });
+        const next: EntitlementData = { ...data, devices: json.devices || [] };
+        setEntitlementData(next);
       }
     } finally {
       setDeactivatingId(null);
@@ -163,8 +158,15 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onBuyClick }) => {
       </div>
 
       {error && (
-        <div className="rounded-2xl bg-rose-50 border border-rose-200 px-4 py-3 text-sm text-rose-700">
-          {error}
+        <div className="rounded-2xl bg-rose-50 border border-rose-200 px-4 py-3 text-sm text-rose-700 flex flex-wrap items-center justify-between gap-3">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => void loadEntitlement()}
+            className="rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold px-3 py-1.5 transition cursor-pointer"
+          >
+            Retry
+          </button>
         </div>
       )}
 

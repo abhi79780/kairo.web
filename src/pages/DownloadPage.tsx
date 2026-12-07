@@ -4,12 +4,18 @@ import { CheckCircle2, Cpu, HardDrive, ShieldCheck, Wrench } from 'lucide-react'
 import { LegalLayout } from '../components/LegalLayout';
 import { WindowsLogo } from '../components/KairoBrand';
 import { SITE_CONFIG } from '../config/site';
+import { useAuth } from '../context/AuthContext';
 
 interface DownloadPageProps {
   onBuyClick: () => void;
 }
 
 export const DownloadPage: React.FC<DownloadPageProps> = ({ onBuyClick }) => {
+  const { user, entitlement } = useAuth();
+  const isActive = Boolean(
+    user && entitlement?.entitlement === 'active' && entitlement?.hasLifetimeAccess
+  );
+
   return (
     <LegalLayout
       title={`Download ${SITE_CONFIG.brandName} for Windows`}
@@ -39,14 +45,22 @@ export const DownloadPage: React.FC<DownloadPageProps> = ({ onBuyClick }) => {
             className="inline-flex items-center justify-center gap-2.5 rounded-xl bg-[#1E6BFF] hover:bg-[#1557D6] text-white font-semibold px-6 py-3.5 text-sm shadow-lg transition cursor-pointer"
           >
             <WindowsLogo size={15} />
-            Buy Kairo — {SITE_CONFIG.productPrice}
+            {isActive
+              ? `Download Kairo (${SITE_CONFIG.installerFilename})`
+              : 'Download for Windows'}
           </button>
           <span className="text-[11px] text-slate-400 text-center">
-            Already purchased?{' '}
-            <Link to="/dashboard" className="text-[#60A5FA] hover:underline">
-              Download from your Account Dashboard
-            </Link>
-            .
+            {isActive ? (
+              'Your Kairo Lifetime access is active.'
+            ) : (
+              <>
+                Already purchased?{' '}
+                <Link to="/dashboard" className="text-[#60A5FA] hover:underline">
+                  Open your Account Dashboard
+                </Link>
+                .
+              </>
+            )}
           </span>
         </div>
       </div>

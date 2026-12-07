@@ -192,15 +192,24 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialMode = 'login' }) => 
         <div className="mt-5 pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
           {mode === 'login' ? (
             <>
-              <Link to="/register" className="text-[#1E6BFF] font-semibold hover:underline">
+              <Link
+                to={`/register${searchParams.get('next') ? `?next=${encodeURIComponent(searchParams.get('next')!)}` : ''}`}
+                className="text-[#1E6BFF] font-semibold hover:underline"
+              >
                 Create account
               </Link>
-              <Link to="/forgot-password" className="hover:text-[#0B1221]">
+              <Link
+                to={`/forgot-password${searchParams.get('next') ? `?next=${encodeURIComponent(searchParams.get('next')!)}` : ''}`}
+                className="hover:text-[#0B1221]"
+              >
                 Forgot password?
               </Link>
             </>
           ) : (
-            <Link to="/login" className="text-[#1E6BFF] font-semibold hover:underline">
+            <Link
+              to={`/login${searchParams.get('next') ? `?next=${encodeURIComponent(searchParams.get('next')!)}` : ''}`}
+              className="text-[#1E6BFF] font-semibold hover:underline"
+            >
               Back to Sign In
             </Link>
           )}

@@ -61,7 +61,7 @@ export const LegalLayout: React.FC<LegalLayoutProps> = ({
               className="inline-flex items-center gap-2 rounded-xl bg-[#1E6BFF] hover:bg-[#1557D6] text-white text-xs sm:text-sm font-semibold px-4 py-2.5 shadow-sm transition cursor-pointer"
             >
               <WindowsLogo size={14} />
-              Buy Kairo — {SITE_CONFIG.productPrice}
+              Download for Windows
             </button>
           ) : (
             <Link

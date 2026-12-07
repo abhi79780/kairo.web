@@ -1,9 +1,20 @@
-import { useEffect, useState } from 'react';
-import { BrowserRouter, Routes, Route, Link, useLocation } from 'react-router-dom';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  BrowserRouter,
+  Routes,
+  Route,
+  Link,
+  useLocation,
+  useNavigate,
+} from 'react-router-dom';
 import { MotionConfig } from 'framer-motion';
 import { X, Menu } from 'lucide-react';
 import { KairoAppIcon, KairoMascot, WindowsLogo } from './components/KairoBrand';
 import { CheckoutModal } from './components/CheckoutModal';
+import {
+  DownloadStatusModal,
+  type DownloadStatusModalState,
+} from './components/DownloadStatusModal';
 import { HeroSection } from './components/HeroSection';
 import { Demo1ScreenAssistant } from './components/Demo1ScreenAssistant';
 import { HowItWorksSection } from './components/HowItWorksSection';
@@ -22,6 +33,11 @@ import { DownloadPage } from './pages/DownloadPage';
 import { AuthPage } from './pages/AuthPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import {
+  LOGIN_DOWNLOAD_REDIRECT,
+  resolveDownloadAction,
+  triggerInstallerDownload,
+} from './lib/entitlement';
 
 function ScrollToTop() {
   const { pathname, hash } = useLocation();
@@ -190,47 +206,121 @@ function HomePage({ onOpenCheckout }: { onOpenCheckout: () => void }) {
   );
 }
 
-export function App() {
+function AppContent() {
   const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [statusModal, setStatusModal] = useState<DownloadStatusModalState>(null);
+  const navigate = useNavigate();
+  const {
+    user,
+    loading: authLoading,
+    entitlement,
+    entitlementLoading,
+    entitlementError,
+    refreshEntitlement,
+  } = useAuth();
 
+  const handleDownloadAction = useCallback(
+    async (forceRefresh = false) => {
+      if (authLoading) return;
+
+      if (!user) {
+        navigate(LOGIN_DOWNLOAD_REDIRECT);
+        return;
+      }
+
+      let currentData = entitlement;
+      let currentError = entitlementError;
+
+      if (
+        forceRefresh ||
+        entitlementLoading ||
+        (!currentData && !currentError) ||
+        Boolean(currentError)
+      ) {
+        setStatusModal({ mode: 'loading' });
+        const result = await refreshEntitlement(forceRefresh || Boolean(currentError));
+        currentData = result.data;
+        currentError = result.error;
+        setStatusModal(null);
+      }
+
+      const decision = resolveDownloadAction({
+        isSignedIn: true,
+        entitlementData: currentData,
+        error: currentError,
+      });
+
+      if (decision.action === 'redirect_login') {
+        navigate(decision.to);
+      } else if (decision.action === 'download') {
+        triggerInstallerDownload(decision.downloadUrl, decision.filename);
+      } else if (decision.action === 'open_checkout') {
+        setCheckoutOpen(true);
+      } else if (decision.action === 'show_revoked') {
+        setStatusModal({ mode: 'revoked' });
+      } else if (decision.action === 'show_error') {
+        setStatusModal({ mode: 'error', message: decision.message });
+      }
+    },
+    [
+      authLoading,
+      user,
+      entitlement,
+      entitlementLoading,
+      entitlementError,
+      refreshEntitlement,
+      navigate,
+    ]
+  );
+
+  const onDownloadClick = () => {
+    void handleDownloadAction(false);
+  };
+
+  return (
+    <>
+      <ScrollToTop />
+      <Routes>
+        <Route path="/" element={<HomePage onOpenCheckout={onDownloadClick} />} />
+        <Route path="/login" element={<AuthPage initialMode="login" />} />
+        <Route path="/register" element={<AuthPage initialMode="register" />} />
+        <Route path="/forgot-password" element={<AuthPage initialMode="forgot" />} />
+        <Route
+          path="/dashboard"
+          element={<DashboardPage onBuyClick={onDownloadClick} />}
+        />
+        <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
+        <Route path="/terms" element={<TermsPage />} />
+        <Route path="/refund-policy" element={<RefundPolicyPage />} />
+        <Route path="/license-agreement" element={<LicenseAgreementPage />} />
+        <Route path="/contact" element={<ContactPage />} />
+        <Route path="/purchase-success" element={<PurchaseSuccessPage />} />
+        <Route
+          path="/download"
+          element={<DownloadPage onBuyClick={onDownloadClick} />}
+        />
+        <Route path="*" element={<HomePage onOpenCheckout={onDownloadClick} />} />
+      </Routes>
+
+      {/* Authenticated Polar.sh Checkout Modal */}
+      <CheckoutModal open={checkoutOpen} onClose={() => setCheckoutOpen(false)} />
+
+      {/* Entitlement verification error / loading / revoked modal */}
+      <DownloadStatusModal
+        state={statusModal}
+        onClose={() => setStatusModal(null)}
+        onRetry={() => void handleDownloadAction(true)}
+      />
+    </>
+  );
+}
+
+export function App() {
   return (
     <MotionConfig reducedMotion="user">
       <AuthProvider>
         <BrowserRouter>
-          <ScrollToTop />
-          <Routes>
-            <Route
-              path="/"
-              element={<HomePage onOpenCheckout={() => setCheckoutOpen(true)} />}
-            />
-            <Route path="/login" element={<AuthPage initialMode="login" />} />
-            <Route path="/register" element={<AuthPage initialMode="register" />} />
-            <Route path="/forgot-password" element={<AuthPage initialMode="forgot" />} />
-            <Route
-              path="/dashboard"
-              element={<DashboardPage onBuyClick={() => setCheckoutOpen(true)} />}
-            />
-            <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
-            <Route path="/terms" element={<TermsPage />} />
-            <Route path="/refund-policy" element={<RefundPolicyPage />} />
-            <Route path="/license-agreement" element={<LicenseAgreementPage />} />
-            <Route path="/contact" element={<ContactPage />} />
-            <Route path="/purchase-success" element={<PurchaseSuccessPage />} />
-            <Route
-              path="/download"
-              element={<DownloadPage onBuyClick={() => setCheckoutOpen(true)} />}
-            />
-            <Route
-              path="*"
-              element={<HomePage onOpenCheckout={() => setCheckoutOpen(true)} />}
-            />
-          </Routes>
-
-          {/* Authenticated Polar.sh Checkout Modal */}
-          <CheckoutModal
-            open={checkoutOpen}
-            onClose={() => setCheckoutOpen(false)}
-          />
+          <AppContent />
         </BrowserRouter>
       </AuthProvider>
     </MotionConfig>
