@@ -24,7 +24,7 @@ interface OrderStatusResponse {
 }
 
 export const PurchaseSuccessPage: React.FC = () => {
-  const { user, loading: authLoading, getIdToken } = useAuth();
+  const { user, loading: authLoading, getIdToken, refreshEntitlement } = useAuth();
   const [searchParams] = useSearchParams();
   const checkoutId =
     searchParams.get('checkout_id') ||
@@ -57,7 +57,11 @@ export const PurchaseSuccessPage: React.FC = () => {
     setTimedOut(false);
     setError(null);
 
-    for (let attempt = 0; attempt < 20; attempt++) {
+    const retryDelaysMs = [
+      1500, 2000, 2500, 3000, 4000, 5000, 5000, 5000, 5000, 5000, 5000,
+    ];
+
+    for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
       if (pollRunRef.current !== runId) return;
       try {
         const token = await getIdToken();
@@ -74,9 +78,11 @@ export const PurchaseSuccessPage: React.FC = () => {
           const data: OrderStatusResponse = JSON.parse(rawText);
           if (pollRunRef.current !== runId) return;
           setOrder(data);
+          setError(null);
 
           if (data.status === 'paid' && data.entitlement === 'active') {
             setPolling(false);
+            void refreshEntitlement(true);
             if (data.downloadUrl && !hasTriggeredDownloadRef.current) {
               hasTriggeredDownloadRef.current = true;
               const fname =
@@ -88,22 +94,30 @@ export const PurchaseSuccessPage: React.FC = () => {
 
           if (data.status === 'refunded') {
             setPolling(false);
+            void refreshEntitlement(true);
             return;
           }
+        } else if (res.status >= 500) {
+          setError(
+            'Temporary server error while checking Polar payment status. Retrying...'
+          );
         } else if (res.status === 404) {
           setError('Order not found yet. Please wait a moment and try again.');
         }
       } catch {
-        // retry briefly on transient network error
+        setError('Network error while checking payment status. Retrying...');
       }
-      await new Promise((r) => setTimeout(r, 1500));
+
+      if (attempt < retryDelaysMs.length) {
+        await new Promise((r) => setTimeout(r, retryDelaysMs[attempt]));
+      }
     }
 
     if (pollRunRef.current === runId) {
       setPolling(false);
       setTimedOut(true);
     }
-  }, [user, checkoutId, getIdToken, triggerDownload]);
+  }, [user, checkoutId, getIdToken, refreshEntitlement, triggerDownload]);
 
   useEffect(() => {
     if (authLoading || !user) return;
@@ -234,7 +248,7 @@ export const PurchaseSuccessPage: React.FC = () => {
                 className="inline-flex items-center gap-2 rounded-xl bg-[#1E6BFF] hover:bg-[#1557D6] text-white font-semibold py-3 px-5 text-sm shadow-sm transition cursor-pointer"
               >
                 <RefreshCw className="h-4 w-4" />
-                Check Again
+                Retry Verification
               </button>
             </div>
           </div>

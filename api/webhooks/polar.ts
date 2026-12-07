@@ -9,6 +9,7 @@ import {
   sendAccountConfirmationEmail,
   sendJson,
 } from '../_lib/polar.js';
+import { getAdminDb, getFirebaseInitError } from '../_lib/firebaseAdmin.js';
 import {
   grantLifetimeEntitlement,
   isWebhookProcessed,
@@ -36,6 +37,15 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     });
   }
 
+  const db = await getAdminDb();
+  if (!db) {
+    const fbError = getFirebaseInitError();
+    console.error('[Polar Webhook] Firestore unavailable:', fbError || 'no db');
+    return sendJson(res, 503, {
+      error: fbError || 'Firestore database is unavailable.',
+    });
+  }
+
   const rawBody = await readRawBody(req);
   const headers = {
     'webhook-id': String(req.headers['webhook-id'] || ''),
@@ -60,15 +70,36 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
   const webhookId = headers['webhook-id'];
   const eventType = event.type as string;
+  console.info('[Polar Webhook] Verified event:', {
+    environment: cfg.server,
+    eventType,
+    webhookId: webhookId || null,
+  });
 
   if (webhookId && (await isWebhookProcessed(webhookId))) {
+    console.info('[Polar Webhook] Duplicate webhook skipped:', {
+      eventType,
+      webhookId,
+    });
     return sendJson(res, 200, { received: true, duplicate: true });
   }
 
   const data = (event.data || {}) as unknown as Record<string, unknown>;
   const origin = getRequestOrigin(req);
 
-  if (eventType === 'order.paid') {
+  const isPaidOrderEvent =
+    eventType === 'order.paid' ||
+    ((eventType === 'order.created' || eventType === 'order.updated') &&
+      (data.paid === true || data.status === 'paid') &&
+      data.status !== 'refunded');
+
+  const isRevokeEvent =
+    eventType === 'order.refunded' ||
+    eventType === 'refund.created' ||
+    eventType === 'benefit_grant.revoked' ||
+    (eventType === 'order.updated' && data.status === 'refunded');
+
+  if (isPaidOrderEvent) {
     const orderId = String(data.id || `ord_${crypto.randomUUID()}`);
     const checkoutId = (data.checkout_id as string) || null;
     const productId = String(data.product_id || '');
@@ -92,12 +123,18 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     ).trim();
 
     if (cfg.productId && productId && productId !== cfg.productId) {
+      console.info('[Polar Webhook] Ignored product_mismatch:', {
+        eventType,
+        orderId,
+        productId,
+      });
       await markWebhookProcessed(webhookId, eventType);
       return sendJson(res, 200, { received: true, ignored: 'product_mismatch' });
     }
 
     if (!firebaseUid) {
-      console.error('[Polar Webhook] order.paid missing trusted firebase_uid metadata:', {
+      console.error('[Polar Webhook] Paid order missing trusted firebase_uid:', {
+        eventType,
         orderId,
       });
       return sendJson(res, 400, {
@@ -115,6 +152,14 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       amount: Number(data.amount ?? 999),
       currency: String(data.currency || 'USD').toUpperCase(),
       webhookId,
+    });
+
+    console.info('[Polar Webhook] Firestore entitlement write result:', {
+      eventType,
+      orderId,
+      uid: firebaseUid,
+      alreadyPaid,
+      status: 'active',
     });
 
     await markWebhookProcessed(webhookId, eventType);
@@ -146,13 +191,9 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     });
   }
 
-  if (
-    eventType === 'order.refunded' ||
-    eventType === 'refund.created' ||
-    eventType === 'benefit_grant.revoked'
-  ) {
+  if (isRevokeEvent) {
     const targetOrderId =
-      eventType === 'order.refunded'
+      eventType === 'order.refunded' || eventType === 'order.updated'
         ? String(data.id || '')
         : String(data.order_id || '');
 
@@ -164,6 +205,12 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
           reason: String(data.reason || eventType),
         })
       : null;
+
+    console.info('[Polar Webhook] Entitlement revocation processed:', {
+      eventType,
+      orderId: targetOrderId || null,
+      uid: revokedUid,
+    });
 
     await markWebhookProcessed(webhookId, eventType);
 

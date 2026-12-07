@@ -11,7 +11,7 @@ import {
   sendUnauthorized,
   verifyFirebaseRequest,
 } from '../_lib/firebaseAdmin.js';
-import { getUserEntitlement } from '../_lib/entitlements.js';
+import { reconcilePolarOrderForUser } from '../_lib/reconcile.js';
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
   try {
@@ -46,7 +46,20 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     }
 
     const cfg = getPolarConfig();
-    const record = await getUserEntitlement(user.uid, user.email);
+    const { entitlement: record, polarError } =
+      await reconcilePolarOrderForUser({
+        uid: user.uid,
+        email: user.email,
+      });
+
+    if (record.entitlement === 'none' && polarError) {
+      return sendJson(res, 503, {
+        authenticated: true,
+        error:
+          'Unable to verify purchase status with Polar right now. Please retry.',
+      });
+    }
+
     const hasLifetimeAccess = record.entitlement === 'active';
 
     const downloadUrl = hasLifetimeAccess
