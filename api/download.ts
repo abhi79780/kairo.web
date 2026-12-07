@@ -167,10 +167,13 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         targetUrl.searchParams.set('download', '1');
       }
 
-      const redirectUrl = targetUrl.toString();
+      const probeUrl = new URL(targetUrl.toString());
+      let resolvedEtag = '';
+      let resolvedSize = 0;
       try {
-        const probe = await fetch(redirectUrl, {
+        const probe = await fetch(probeUrl.toString(), {
           method: 'HEAD',
+          cache: 'no-store',
           signal: AbortSignal.timeout(5000),
         });
         if (!probe.ok) {
@@ -181,15 +184,16 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
             error: `Installer storage is unavailable (HTTP ${probe.status}) for ${filename}.`,
           });
         }
-        const contentLength = Number(probe.headers.get('content-length') || '0');
-        if (contentLength > 0 && contentLength < 50 * 1024 * 1024) {
+        resolvedSize = Number(probe.headers.get('content-length') || '0');
+        if (resolvedSize > 0 && resolvedSize < 100 * 1024 * 1024) {
           console.error(
-            `[Download] Upstream storage returned outdated/truncated installer (${contentLength} bytes) for ${filename}`
+            `[Download] Upstream storage returned outdated/truncated installer (${resolvedSize} bytes) for ${filename}`
           );
           return sendJson(res, 502, {
-            error: `Installer storage URL points to an incomplete or outdated file (${contentLength} bytes). Update INSTALLER_STORAGE_URL to the full ${filename} Blob URL and redeploy.`,
+            error: `Installer storage URL points to an incomplete or outdated file (${resolvedSize} bytes). Update INSTALLER_STORAGE_URL to the full ${filename} Blob URL and redeploy.`,
           });
         }
+        resolvedEtag = (probe.headers.get('etag') || '').replace(/[^a-zA-Z0-9_-]/g, '');
       } catch (probeErr) {
         const probeMsg =
           probeErr instanceof Error ? probeErr.message : 'Upstream probe failed';
@@ -199,9 +203,22 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         });
       }
 
+      if (
+        targetUrl.hostname.endsWith('.blob.vercel-storage.com') &&
+        !targetUrl.searchParams.has('v')
+      ) {
+        targetUrl.searchParams.set('v', resolvedEtag || String(Date.now()));
+      }
+
       res.statusCode = 302;
-      res.setHeader('Location', redirectUrl);
-      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Location', targetUrl.toString());
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+      res.setHeader('X-Installer-Filename', filename);
+      if (resolvedSize > 0) {
+        res.setHeader('X-Installer-Size', String(resolvedSize));
+      }
       res.end();
       return;
     }

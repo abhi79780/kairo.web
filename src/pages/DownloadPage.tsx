@@ -10,8 +10,6 @@ interface DownloadPageProps {
 }
 
 export const DownloadPage: React.FC<DownloadPageProps> = ({ onBuyClick }) => {
-  const hasConfiguredInstallerUrl = Boolean(SITE_CONFIG.installerUrl);
-
   return (
     <LegalLayout
       title={`Download ${SITE_CONFIG.brandName} for Windows`}
@@ -35,26 +33,20 @@ export const DownloadPage: React.FC<DownloadPageProps> = ({ onBuyClick }) => {
         </div>
 
         <div className="shrink-0 flex flex-col gap-2.5">
-          {hasConfiguredInstallerUrl ? (
-            <a
-              href={SITE_CONFIG.installerUrl}
-              className="inline-flex items-center justify-center gap-2.5 rounded-xl bg-[#1E6BFF] hover:bg-[#1557D6] text-white font-semibold px-6 py-3.5 text-sm shadow-lg transition"
-            >
-              <WindowsLogo size={15} />
-              Download Windows Installer
-            </a>
-          ) : (
-            <button
-              type="button"
-              onClick={onBuyClick}
-              className="inline-flex items-center justify-center gap-2.5 rounded-xl bg-[#1E6BFF] hover:bg-[#1557D6] text-white font-semibold px-6 py-3.5 text-sm shadow-lg transition cursor-pointer"
-            >
-              <WindowsLogo size={15} />
-              Buy Kairo — {SITE_CONFIG.productPrice}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onBuyClick}
+            className="inline-flex items-center justify-center gap-2.5 rounded-xl bg-[#1E6BFF] hover:bg-[#1557D6] text-white font-semibold px-6 py-3.5 text-sm shadow-lg transition cursor-pointer"
+          >
+            <WindowsLogo size={15} />
+            Buy Kairo — {SITE_CONFIG.productPrice}
+          </button>
           <span className="text-[11px] text-slate-400 text-center">
-            Already purchased? Use the secure download link in your email.
+            Already purchased?{' '}
+            <Link to="/dashboard" className="text-[#60A5FA] hover:underline">
+              Download from your Account Dashboard
+            </Link>
+            .
           </span>
         </div>
       </div>
