@@ -181,6 +181,15 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
             error: `Installer storage is unavailable (HTTP ${probe.status}) for ${filename}.`,
           });
         }
+        const contentLength = Number(probe.headers.get('content-length') || '0');
+        if (contentLength > 0 && contentLength < 50 * 1024 * 1024) {
+          console.error(
+            `[Download] Upstream storage returned outdated/truncated installer (${contentLength} bytes) for ${filename}`
+          );
+          return sendJson(res, 502, {
+            error: `Installer storage URL points to an incomplete or outdated file (${contentLength} bytes). Update INSTALLER_STORAGE_URL to the full ${filename} Blob URL and redeploy.`,
+          });
+        }
       } catch (probeErr) {
         const probeMsg =
           probeErr instanceof Error ? probeErr.message : 'Upstream probe failed';
