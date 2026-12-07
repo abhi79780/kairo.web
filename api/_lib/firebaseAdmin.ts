@@ -8,7 +8,21 @@ export interface VerifiedFirebaseUser {
   email: string;
 }
 
+let lastInitError: string | null = null;
+
+function normalizePrivateKey(raw: string): string {
+  let key = raw.trim();
+  if (
+    (key.startsWith('"') && key.endsWith('"')) ||
+    (key.startsWith("'") && key.endsWith("'"))
+  ) {
+    key = key.slice(1, -1);
+  }
+  return key.replace(/\\n/g, '\n').replace(/\r\n/g, '\n').trim();
+}
+
 export function isFirebaseAdminConfigured(): boolean {
+  if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) return true;
   return Boolean(
     process.env.FIREBASE_PROJECT_ID &&
       process.env.FIREBASE_CLIENT_EMAIL &&
@@ -16,37 +30,85 @@ export function isFirebaseAdminConfigured(): boolean {
   );
 }
 
+export function getFirebaseInitError(): string | null {
+  return lastInitError;
+}
+
 export function getFirebaseAdminApp() {
   if (getApps().length > 0) {
+    lastInitError = null;
     return getApp();
   }
-  const projectId = (process.env.FIREBASE_PROJECT_ID || '').trim();
-  const clientEmail = (process.env.FIREBASE_CLIENT_EMAIL || '').trim();
-  const privateKey = (process.env.FIREBASE_PRIVATE_KEY || '')
-    .replace(/\\n/g, '\n')
-    .trim();
 
-  if (!projectId || !clientEmail || !privateKey) {
+  try {
+    if (process.env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+      const parsed = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON) as {
+        project_id?: string;
+        client_email?: string;
+        private_key?: string;
+      };
+      if (!parsed.project_id || !parsed.client_email || !parsed.private_key) {
+        lastInitError = 'FIREBASE_SERVICE_ACCOUNT_JSON is missing required fields.';
+        return null;
+      }
+      lastInitError = null;
+      return initializeApp({
+        credential: cert({
+          projectId: parsed.project_id,
+          clientEmail: parsed.client_email,
+          privateKey: normalizePrivateKey(parsed.private_key),
+        }),
+      });
+    }
+
+    const projectId = (process.env.FIREBASE_PROJECT_ID || '').trim();
+    const clientEmail = (process.env.FIREBASE_CLIENT_EMAIL || '').trim();
+    const privateKey = normalizePrivateKey(process.env.FIREBASE_PRIVATE_KEY || '');
+
+    const missing: string[] = [];
+    if (!projectId) missing.push('FIREBASE_PROJECT_ID');
+    if (!clientEmail) missing.push('FIREBASE_CLIENT_EMAIL');
+    if (!privateKey) missing.push('FIREBASE_PRIVATE_KEY');
+
+    if (missing.length > 0) {
+      lastInitError = `Missing Firebase Admin environment variable(s): ${missing.join(', ')}.`;
+      return null;
+    }
+
+    lastInitError = null;
+    return initializeApp({
+      credential: cert({
+        projectId,
+        clientEmail,
+        privateKey,
+      }),
+    });
+  } catch (err) {
+    const safeMsg = err instanceof Error ? err.message : 'Unknown initialization error';
+    lastInitError = `Firebase Admin initialization failed: ${safeMsg}`;
+    console.error('[Firebase Admin] Init error:', safeMsg);
     return null;
   }
-
-  return initializeApp({
-    credential: cert({
-      projectId,
-      clientEmail,
-      privateKey,
-    }),
-  });
 }
 
 export function getAdminAuth() {
-  const app = getFirebaseAdminApp();
-  return app ? getAuth(app) : null;
+  try {
+    const app = getFirebaseAdminApp();
+    return app ? getAuth(app) : null;
+  } catch (err) {
+    lastInitError = err instanceof Error ? err.message : 'Failed to initialize Firebase Auth';
+    return null;
+  }
 }
 
 export function getAdminDb() {
-  const app = getFirebaseAdminApp();
-  return app ? getFirestore(app) : null;
+  try {
+    const app = getFirebaseAdminApp();
+    return app ? getFirestore(app) : null;
+  } catch (err) {
+    lastInitError = err instanceof Error ? err.message : 'Failed to initialize Firestore';
+    return null;
+  }
 }
 
 /**

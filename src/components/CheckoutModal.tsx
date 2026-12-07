@@ -78,12 +78,29 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ open, onClose }) =
         body: JSON.stringify({ name: name.trim() }),
       });
 
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not start Polar checkout.');
+      const rawText = await res.text();
+      const contentType = res.headers.get('content-type') || '';
+      let data: { error?: string; checkoutId?: string; checkoutUrl?: string } = {};
+
+      if (contentType.includes('application/json') || rawText.trim().startsWith('{')) {
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          throw new Error(`Invalid JSON response from server (HTTP ${res.status}).`);
+        }
+      } else if (!res.ok) {
+        throw new Error(
+          `Server error (HTTP ${res.status}): ${rawText.slice(0, 140) || 'Unable to reach checkout API.'}`
+        );
       }
 
-      sessionStorage.setItem('kairo_polar_checkout_id', data.checkoutId);
+      if (!res.ok) {
+        throw new Error(data.error || `Could not start Polar checkout (HTTP ${res.status}).`);
+      }
+
+      if (data.checkoutId) {
+        sessionStorage.setItem('kairo_polar_checkout_id', data.checkoutId);
+      }
 
       if (data.checkoutUrl) {
         window.location.href = data.checkoutUrl;

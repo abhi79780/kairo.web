@@ -63,11 +63,20 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onBuyClick }) => {
         },
         body: JSON.stringify({}),
       });
-      const json = await res.json();
+      const rawText = await res.text();
+      const contentType = res.headers.get('content-type') || '';
+      let json: EntitlementResponse & { error?: string };
+      if (contentType.includes('application/json') || rawText.trim().startsWith('{')) {
+        json = JSON.parse(rawText);
+      } else {
+        throw new Error(
+          `Server error (HTTP ${res.status}): ${rawText.slice(0, 140) || 'Unable to load entitlement.'}`
+        );
+      }
       if (!res.ok) {
         throw new Error(json.error || 'Unable to load account entitlement.');
       }
-      setData(json as EntitlementResponse);
+      setData(json);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load dashboard.');
     } finally {

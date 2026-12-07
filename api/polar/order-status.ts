@@ -6,6 +6,7 @@ import {
   sendJson,
 } from '../_lib/polar.js';
 import {
+  getFirebaseInitError,
   sendUnauthorized,
   verifyFirebaseRequest,
 } from '../_lib/firebaseAdmin.js';
@@ -15,15 +16,20 @@ import {
 } from '../_lib/entitlements.js';
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
-  if (req.method !== 'GET') {
-    res.setHeader('Allow', 'GET');
-    return sendJson(res, 405, { error: 'Method not allowed' });
-  }
+  try {
+    if (req.method !== 'GET') {
+      res.setHeader('Allow', 'GET');
+      return sendJson(res, 405, { error: 'Method not allowed' });
+    }
 
-  const user = await verifyFirebaseRequest(req);
-  if (!user) {
-    return sendUnauthorized(res);
-  }
+    const user = await verifyFirebaseRequest(req);
+    const fbError = getFirebaseInitError();
+    if (fbError) {
+      return sendJson(res, 500, { error: fbError });
+    }
+    if (!user) {
+      return sendUnauthorized(res);
+    }
 
   const url = new URL(req.url || '/', 'https://localhost');
   const checkoutId = String(url.searchParams.get('checkout_id') || '').trim();
@@ -99,4 +105,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     installerFilename: cfg.installerFilename,
     downloadUrl: `/api/download?token=${encodeURIComponent(downloadToken)}`,
   });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Unexpected server error';
+    return sendJson(res, 500, { error: `Order status error: ${msg}` });
+  }
 }
