@@ -150,11 +150,57 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     const filename = cfg.installerFilename || 'KairoSetup-1.00.exe';
 
     if (cfg.installerStorageUrl) {
+      let targetUrl: URL;
+      try {
+        targetUrl = new URL(cfg.installerStorageUrl);
+      } catch {
+        console.error('[Download] Invalid INSTALLER_STORAGE_URL format');
+        return sendJson(res, 503, {
+          error: `Installer storage URL (INSTALLER_STORAGE_URL) is invalid for ${filename}.`,
+        });
+      }
+
+      if (
+        targetUrl.hostname.endsWith('.blob.vercel-storage.com') &&
+        !targetUrl.searchParams.has('download')
+      ) {
+        targetUrl.searchParams.set('download', '1');
+      }
+
+      const redirectUrl = targetUrl.toString();
+      try {
+        const probe = await fetch(redirectUrl, {
+          method: 'HEAD',
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!probe.ok) {
+          console.error(
+            `[Download] Upstream storage returned HTTP ${probe.status} for ${filename}`
+          );
+          return sendJson(res, 502, {
+            error: `Installer storage is unavailable (HTTP ${probe.status}) for ${filename}.`,
+          });
+        }
+      } catch (probeErr) {
+        const probeMsg =
+          probeErr instanceof Error ? probeErr.message : 'Upstream probe failed';
+        console.error('[Download] Upstream storage probe failed:', probeMsg);
+        return sendJson(res, 502, {
+          error: `Installer storage could not be reached for ${filename}.`,
+        });
+      }
+
       res.statusCode = 302;
-      res.setHeader('Location', cfg.installerStorageUrl);
+      res.setHeader('Location', redirectUrl);
       res.setHeader('Cache-Control', 'no-store');
       res.end();
       return;
+    }
+
+    if (process.env.VERCEL || process.env.NODE_ENV === 'production') {
+      return sendJson(res, 503, {
+        error: `Installer storage URL (INSTALLER_STORAGE_URL) is not configured for ${filename}.`,
+      });
     }
 
     const localInstaller = path.join(process.cwd(), 'server', 'releases', filename);

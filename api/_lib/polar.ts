@@ -88,8 +88,10 @@ export function getPolarConfig() {
 
   const successUrl = process.env.POLAR_SUCCESS_URL || '';
   const licenseBenefitId = process.env.POLAR_LICENSE_BENEFIT_ID || '';
-  const installerFilename = process.env.INSTALLER_FILENAME || 'KairoSetup-1.00.exe';
-  const installerStorageUrl = process.env.INSTALLER_STORAGE_URL || '';
+  const installerFilename = (
+    process.env.INSTALLER_FILENAME || 'KairoSetup-1.00.exe'
+  ).trim();
+  const installerStorageUrl = (process.env.INSTALLER_STORAGE_URL || '').trim();
   const hasDownloadSecret = Boolean(
     process.env.DOWNLOAD_SECRET || webhookSecret || accessToken
   );
