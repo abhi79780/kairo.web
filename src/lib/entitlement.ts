@@ -90,9 +90,17 @@ export async function fetchUserEntitlement(
   const rawText = await res.text();
   const contentType = res.headers.get('content-type') || '';
 
-  let json: EntitlementData & { error?: string };
+  let json: EntitlementData & {
+    error?: string;
+    detail?: string;
+    environment?: string;
+  };
   if (contentType.includes('application/json') || rawText.trim().startsWith('{')) {
-    json = JSON.parse(rawText) as EntitlementData & { error?: string };
+    json = JSON.parse(rawText) as EntitlementData & {
+      error?: string;
+      detail?: string;
+      environment?: string;
+    };
   } else {
     throw new Error(
       `Verification failed (HTTP ${res.status}): ${
@@ -102,7 +110,9 @@ export async function fetchUserEntitlement(
   }
 
   if (!res.ok) {
-    throw new Error(json.error || `Verification failed (HTTP ${res.status}).`);
+    const baseMsg = json.error || `Verification failed (HTTP ${res.status}).`;
+    const extra = json.detail ? ` (${json.detail})` : '';
+    throw new Error(`${baseMsg}${extra}`);
   }
 
   return json;

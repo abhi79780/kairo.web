@@ -248,16 +248,29 @@ export async function reconcilePolarOrderForUser(params: {
     });
     return { reconciled: false, entitlement: current, polarError: null, errorCode: null };
   } catch (err) {
-    const errObj = err as { statusCode?: number; status?: number; message?: string };
+    const errObj = err as {
+      statusCode?: number;
+      status?: number;
+      body?: unknown;
+      detail?: unknown;
+      message?: string;
+    };
     const status = errObj?.statusCode || errObj?.status || null;
-    const safeMsg =
-      err instanceof Error ? err.message : 'Polar reconciliation request failed';
+    const rawDetail = errObj?.body ?? errObj?.detail ?? errObj?.message ?? 'Polar reconciliation request failed';
+    const detailStr = (
+      typeof rawDetail === 'string' ? rawDetail : JSON.stringify(rawDetail)
+    ).slice(0, 200);
+    const safeMsg = status
+      ? `Polar ${cfg.server} API HTTP ${status}: ${detailStr}`
+      : `Polar ${cfg.server} API error: ${detailStr}`;
     console.error('[Polar Reconcile] Temporary Polar API error:', {
       requestId,
+      environment: cfg.server,
+      vercelEnv: (process.env.VERCEL_ENV || 'local').trim() || 'local',
       uid,
       hasCheckoutId: Boolean(checkoutId),
       polarStatus: status,
-      error: safeMsg.slice(0, 200),
+      error: safeMsg,
     });
     return {
       reconciled: false,

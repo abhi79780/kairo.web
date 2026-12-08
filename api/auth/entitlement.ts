@@ -59,9 +59,12 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       return sendJson(res, 502, {
         authenticated: true,
         code: errorCode || 'POLAR_API_ERROR',
+        environment: cfg.server,
+        vercelEnv: (process.env.VERCEL_ENV || 'local').trim() || 'local',
         requestId,
         error:
           'Unable to verify purchase status with Polar right now. Please retry.',
+        detail: polarError,
       });
     }
 
