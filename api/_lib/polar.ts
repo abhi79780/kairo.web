@@ -135,6 +135,12 @@ export function getPolarConfig() {
   } as const;
 }
 
+export function getPolarBaseUrl(server: 'sandbox' | 'production'): string {
+  return server === 'sandbox'
+    ? 'https://sandbox-api.polar.sh'
+    : 'https://api.polar.sh';
+}
+
 export async function getPolarClient() {
   const cfg = getPolarConfig();
   if (!cfg.accessToken) {

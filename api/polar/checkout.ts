@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
+  getPolarBaseUrl,
   getPolarClient,
   getPolarConfig,
   getRequestOrigin,
@@ -61,6 +62,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       });
     }
 
+    const productEndpoint = `${getPolarBaseUrl(cfg.server)}/v1/products/${cfg.productId}`;
     try {
       const product = (await polar.products.get(cfg.productId)) as unknown as {
         id?: string;
@@ -72,10 +74,33 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
         });
       }
     } catch (prodErr: unknown) {
-      const pErr = prodErr as { statusCode?: number; status?: number };
+      const pErr = prodErr as {
+        statusCode?: number;
+        status?: number;
+        error?: string;
+        detail?: unknown;
+        body?: unknown;
+        message?: string;
+        name?: string;
+      };
       const statusCode = pErr?.statusCode || pErr?.status || 502;
+      const rawBody = pErr?.body ?? pErr?.detail ?? pErr?.message ?? 'Unknown Polar error';
+      const safeDetail = (
+        typeof rawBody === 'string' ? rawBody : JSON.stringify(rawBody)
+      ).slice(0, 400);
+
+      console.error('[Polar Checkout] Product verification failed:', {
+        environment: cfg.server,
+        endpoint: productEndpoint,
+        statusCode,
+        productId: cfg.productId,
+        tokenConfigured: Boolean(cfg.accessToken),
+        errorCode: pErr?.error || pErr?.name || null,
+        detail: safeDetail,
+      });
+
       return sendJson(res, 502, {
-        error: `Polar ${cfg.server} product verification failed (HTTP ${statusCode}).`,
+        error: `Polar ${cfg.server} product verification failed (HTTP ${statusCode}): ${safeDetail}`,
       });
     }
 
