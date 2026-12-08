@@ -319,6 +319,12 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({ open, onClose }) =
                   </div>
                 )}
 
+                <div className="rounded-xl bg-[#F8FAFF] border border-slate-200/80 px-3 py-2.5 text-xs text-slate-700 leading-relaxed">
+                  I understand that this is a one-time digital software purchase
+                  and that all sales are final, subject to applicable consumer
+                  protection laws.
+                </div>
+
                 <button
                   type="submit"
                   disabled={loading}

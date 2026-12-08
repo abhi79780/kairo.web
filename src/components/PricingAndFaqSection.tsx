@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Check, ChevronDown, Layers, Tag } from 'lucide-react';
 import { WindowsLogo } from './KairoBrand';
@@ -117,10 +118,21 @@ export const PricingAndFaqSection: React.FC<PricingAndFaqSectionProps> = ({
                 ))}
               </ul>
 
+              <div className="mt-6 rounded-xl bg-[#F8FAFF] border border-slate-200/80 px-3.5 py-2.5 text-xs text-slate-700 leading-relaxed text-left">
+                One-time payment. Lifetime access. No recurring charges. All
+                sales are final, subject to applicable consumer protection laws.{' '}
+                <Link
+                  to="/refund-policy"
+                  className="font-semibold text-[#1E6BFF] hover:underline"
+                >
+                  Refund Policy
+                </Link>
+              </div>
+
               <button
                 type="button"
                 onClick={onDownloadClick}
-                className="mt-7 w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#1E6BFF] hover:bg-[#1557D6] active:scale-[0.99] text-white font-semibold py-3.5 px-5 text-sm shadow-[0_10px_25px_rgba(30,107,255,0.28)] transition cursor-pointer"
+                className="mt-4 w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#1E6BFF] hover:bg-[#1557D6] active:scale-[0.99] text-white font-semibold py-3.5 px-5 text-sm shadow-[0_10px_25px_rgba(30,107,255,0.28)] transition cursor-pointer"
               >
                 <WindowsLogo size={15} />
                 Buy Kairo — $9.99
