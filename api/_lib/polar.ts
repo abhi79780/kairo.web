@@ -40,13 +40,11 @@ const TMP_STORE_PATH = path.join('/tmp', 'kairo-polar-orders.json');
 const LOCAL_STORE_PATH = path.join(process.cwd(), 'server', 'data', 'orders.json');
 
 /**
- * Explicit environment selection so Sandbox and Production credentials
- * are strictly isolated and never mixed or silently fallen back.
+ * Polar Production configuration.
+ * Exclusively uses Polar Production (https://api.polar.sh) and Production credentials.
  */
 export function getPolarConfig() {
   const vercelEnv = (process.env.VERCEL_ENV || '').trim().toLowerCase();
-  const isVercelPreview = vercelEnv === 'preview';
-
   const explicitMode = (
     process.env.POLAR_MODE ||
     process.env.POLAR_SERVER ||
@@ -55,47 +53,23 @@ export function getPolarConfig() {
     .trim()
     .toLowerCase();
 
-  const sandboxServerVal = (process.env.POLAR_SANDBOX_SERVER || '')
-    .trim()
-    .toLowerCase();
+  if (explicitMode === 'sandbox' || process.env.POLAR_SANDBOX_SERVER) {
+    console.warn(
+      '[PolarConfig] Sandbox mode is disabled; using Polar production exclusively.'
+    );
+  }
 
-  const sandboxRequested =
-    explicitMode === 'sandbox' ||
-    sandboxServerVal === 'sandbox' ||
-    sandboxServerVal === 'true' ||
-    sandboxServerVal === '1' ||
-    sandboxServerVal.includes('sandbox-api.polar.sh');
-
-  const explicitProduction = explicitMode === 'production';
-
-  // Explicit POLAR_MODE=sandbox selects Sandbox in every environment (including VERCEL_ENV=production).
-  // Explicit POLAR_MODE=production selects Production.
-  // Otherwise, Preview defaults to Sandbox and Production/local defaults to Production.
-  const server: 'sandbox' | 'production' = explicitProduction
-    ? 'production'
-    : sandboxRequested
-      ? 'sandbox'
-      : isVercelPreview
-        ? 'sandbox'
-        : 'production';
-
-  const sandboxActive = server === 'sandbox';
+  const server = 'production' as const;
 
   console.info('[PolarConfig] Environment resolved:', {
     vercelEnv: vercelEnv || 'local',
     polarEnvironment: server,
-    polarMode: explicitMode || null,
+    polarMode: explicitMode || 'production',
   });
 
-  const accessTokenName = sandboxActive
-    ? 'POLAR_SANDBOX_ACCESS_TOKEN'
-    : 'POLAR_ACCESS_TOKEN';
-  const webhookSecretName = sandboxActive
-    ? 'POLAR_SANDBOX_WEBHOOK_SECRET'
-    : 'POLAR_WEBHOOK_SECRET';
-  const productIdName = sandboxActive
-    ? 'POLAR_SANDBOX_PRODUCT_ID'
-    : 'POLAR_PRODUCT_ID';
+  const accessTokenName = 'POLAR_ACCESS_TOKEN';
+  const webhookSecretName = 'POLAR_WEBHOOK_SECRET';
+  const productIdName = 'POLAR_PRODUCT_ID';
 
   const accessToken = (process.env[accessTokenName] || '').trim();
   const webhookSecret = (process.env[webhookSecretName] || '').trim();
@@ -140,10 +114,8 @@ export function getPolarConfig() {
   } as const;
 }
 
-export function getPolarBaseUrl(server: 'sandbox' | 'production'): string {
-  return server === 'sandbox'
-    ? 'https://sandbox-api.polar.sh'
-    : 'https://api.polar.sh';
+export function getPolarBaseUrl(_server?: 'sandbox' | 'production'): string {
+  return 'https://api.polar.sh';
 }
 
 export async function getPolarClient() {
