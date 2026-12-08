@@ -17,7 +17,7 @@ export interface PolarOrderLike {
   external_customer_id?: string | null;
   amount?: number;
   currency?: string;
-  metadata?: { firebase_uid?: string } | null;
+  metadata?: { firebase_uid?: string; environment?: string } | null;
   customer?: { email?: string; external_id?: string | null } | null;
 }
 
@@ -30,7 +30,7 @@ export interface PolarCheckoutLike {
   product_id?: string;
   amount?: number;
   currency?: string;
-  metadata?: { firebase_uid?: string } | null;
+  metadata?: { firebase_uid?: string; environment?: string } | null;
 }
 
 export interface PolarClientLike {
@@ -144,6 +144,12 @@ export async function reconcilePolarOrderForUser(params: {
     const validPaidOrder = orders.find((order) => {
       if (!order.id) return false;
       if (expectedProductId && order.product_id && order.product_id !== expectedProductId) {
+        return false;
+      }
+      if (
+        order.metadata?.environment &&
+        order.metadata.environment !== cfg.server
+      ) {
         return false;
       }
       if (!isOrderPaidAndNotRefunded(order)) return false;

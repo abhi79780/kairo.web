@@ -107,7 +107,20 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     const customerObj = data.customer as
       | { email?: string; external_id?: string }
       | undefined;
-    const metadata = data.metadata as { firebase_uid?: string } | undefined;
+    const metadata = data.metadata as
+      | { firebase_uid?: string; environment?: string }
+      | undefined;
+
+    if (metadata?.environment && metadata.environment !== cfg.server) {
+      console.info('[Polar Webhook] Ignored environment_mismatch:', {
+        eventType,
+        orderId,
+        expectedEnvironment: cfg.server,
+        orderEnvironment: metadata.environment,
+      });
+      await markWebhookProcessed(webhookId, eventType);
+      return sendJson(res, 200, { received: true, ignored: 'environment_mismatch' });
+    }
 
     const customerEmail = String(
       customerObj?.email || data.customer_email || ''
