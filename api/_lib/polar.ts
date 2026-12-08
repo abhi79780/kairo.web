@@ -45,7 +45,7 @@ const LOCAL_STORE_PATH = path.join(process.cwd(), 'server', 'data', 'orders.json
  */
 export function getPolarConfig() {
   const vercelEnv = (process.env.VERCEL_ENV || '').trim().toLowerCase();
-  const isVercelProduction = vercelEnv === 'production';
+  const isVercelPreview = vercelEnv === 'preview';
 
   const explicitMode = (
     process.env.POLAR_MODE ||
@@ -66,26 +66,16 @@ export function getPolarConfig() {
     sandboxServerVal === '1' ||
     sandboxServerVal.includes('sandbox-api.polar.sh');
 
-  const explicitProduction =
-    explicitMode === 'production';
+  const explicitProduction = explicitMode === 'production';
 
-  if (isVercelProduction && sandboxRequested) {
-    console.warn(
-      '[PolarConfig] Ignoring sandbox override in Vercel production; using Polar production.'
-    );
-  }
-
-  // Vercel Production ALWAYS uses Polar Production and never falls back to Sandbox.
-  // Vercel Preview defaults to Polar Sandbox (unless POLAR_MODE=production is explicitly set).
-  // Local Development uses Sandbox when sandbox flags are set.
-  const isVercelPreview = vercelEnv === 'preview';
-  const server: 'sandbox' | 'production' = isVercelProduction
+  // Explicit POLAR_MODE=sandbox selects Sandbox in every environment (including VERCEL_ENV=production).
+  // Explicit POLAR_MODE=production selects Production.
+  // Otherwise, Preview defaults to Sandbox and Production/local defaults to Production.
+  const server: 'sandbox' | 'production' = explicitProduction
     ? 'production'
-    : isVercelPreview
-      ? explicitProduction
-        ? 'production'
-        : 'sandbox'
-      : sandboxRequested
+    : sandboxRequested
+      ? 'sandbox'
+      : isVercelPreview
         ? 'sandbox'
         : 'production';
 
@@ -94,6 +84,7 @@ export function getPolarConfig() {
   console.info('[PolarConfig] Environment resolved:', {
     vercelEnv: vercelEnv || 'local',
     polarEnvironment: server,
+    polarMode: explicitMode || null,
   });
 
   const accessTokenName = sandboxActive
